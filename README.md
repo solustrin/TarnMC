@@ -10,7 +10,7 @@
 [![Release](https://img.shields.io/github/v/release/solustrin/TarnMC?include_prereleases&style=flat&color=3fb950)](https://github.com/solustrin/TarnMC/releases)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)](#building-from-source)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20(arm64%20%26%20x64)-2ea043)](#downloads)
-[![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![License](https://img.shields.io/badge/License-GPLv3-blue)](LICENSE)
 
 </div>
 
@@ -69,4 +69,4 @@ Output: `build/Tarn.app`
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [GNU General Public License v3.0](LICENSE).
