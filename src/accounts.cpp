@@ -1,6 +1,8 @@
 #include "accounts.hpp"
 #include "platform.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <stdexcept>
 

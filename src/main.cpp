@@ -25,6 +25,8 @@
 #include "../third_party/webview/webview/webview.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <map>

@@ -2,8 +2,11 @@
 #include "platform.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
 #include <deque>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 
