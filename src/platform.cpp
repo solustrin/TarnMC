@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -166,7 +167,7 @@ static HttpResponse winhttp_exec(
         return res;
     }
 
-    HINTERNET hSession = WinHttpOpen(L"TarnLauncher/2.1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET hSession = WinHttpOpen(L"TarnLauncher/2.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSession) {
         res.error = "WinHttpOpen failed";
@@ -359,7 +360,7 @@ static HttpResponse curl_exec(
     ctx.on_progress = &on_progress;
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "TarnLauncher/2.1.0");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "TarnLauncher/2.2.0");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
@@ -373,6 +374,12 @@ static HttpResponse curl_exec(
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());
         curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)body.size());
+    } else if (method != "GET") {
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
+        if (!body.empty()) {
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.data());
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)body.size());
+        }
     }
 
     struct curl_slist* list = nullptr;
@@ -424,19 +431,23 @@ bool http_download_file(const std::string& url, const fs::path& dest, std::strin
 
 // ---------- Crypto & Encoding ----------
 
-std::string sha1_hex(const uint8_t* data, size_t len) {
+std::vector<uint8_t> sha1_bytes(const uint8_t* data, size_t len) {
 #ifdef _WIN32
-    auto d = win_bcrypt_hash(BCRYPT_SHA1_ALGORITHM, data, len);
-    return hex_encode(d.data(), d.size());
+    return win_bcrypt_hash(BCRYPT_SHA1_ALGORITHM, data, len);
 #elif defined(__APPLE__)
-    uint8_t d[CC_SHA1_DIGEST_LENGTH]{};
-    CC_SHA1(data, (CC_LONG)len, d);
-    return hex_encode(d, CC_SHA1_DIGEST_LENGTH);
+    std::vector<uint8_t> d(CC_SHA1_DIGEST_LENGTH);
+    CC_SHA1(data, (CC_LONG)len, d.data());
+    return d;
 #else
-    uint8_t d[SHA_DIGEST_LENGTH]{};
-    SHA1(data, len, d);
-    return hex_encode(d, SHA_DIGEST_LENGTH);
+    std::vector<uint8_t> d(SHA_DIGEST_LENGTH);
+    SHA1(data, len, d.data());
+    return d;
 #endif
+}
+
+std::string sha1_hex(const uint8_t* data, size_t len) {
+    auto d = sha1_bytes(data, len);
+    return hex_encode(d.data(), d.size());
 }
 
 std::string sha1_file_hex(const fs::path& path) {
@@ -480,6 +491,42 @@ std::string base64_encode(const uint8_t* data, size_t len) {
         out.push_back(b64[(v >> 12) & 0x3F]);
         out.push_back(i + 1 < len ? b64[(v >> 6) & 0x3F] : '=');
         out.push_back(i + 2 < len ? b64[v & 0x3F] : '=');
+    }
+    return out;
+}
+
+std::string base64_decode(const std::string& b64) {
+    static const int8_t T[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1
+    };
+    std::string out;
+    out.reserve((b64.size() * 3) / 4);
+    int val = 0, valb = -8;
+    for (unsigned char c : b64) {
+        if (c == '=') break;
+        int d = T[c];
+        if (d == -1) continue;
+        val = (val << 6) + d;
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<char>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
     }
     return out;
 }
@@ -633,6 +680,70 @@ std::string detect_lan_ip() {
 #endif
 }
 
+bool is_tcp_port_available(uint16_t port) {
+#ifdef _WIN32
+    auto can_bind_v6 = [&]() -> bool {
+        SOCKET s = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+        if (s == INVALID_SOCKET) return true; // IPv6 disabled on host; rely on IPv4 check
+        DWORD no = 0;
+        setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&no), sizeof(no));
+        BOOL excl = TRUE;
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof(excl));
+        sockaddr_in6 addr{};
+        addr.sin6_family = AF_INET6;
+        addr.sin6_addr = in6addr_any;
+        addr.sin6_port = htons(port);
+        bool ok = (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        int err = ok ? 0 : WSAGetLastError();
+        closesocket(s);
+        return ok || (err != WSAEADDRINUSE && err != WSAEACCES);
+    };
+    auto can_bind_v4 = [&]() -> bool {
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (s == INVALID_SOCKET) return true;
+        BOOL excl = TRUE;
+        setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof(excl));
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_port = htons(port);
+        bool ok = (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        int err = ok ? 0 : WSAGetLastError();
+        closesocket(s);
+        return ok || (err != WSAEADDRINUSE && err != WSAEACCES);
+    };
+    return can_bind_v6() && can_bind_v4();
+#else
+    auto can_bind_v6 = [&]() -> bool {
+        int s = socket(AF_INET6, SOCK_STREAM, 0);
+        if (s < 0) return true;
+        int no = 0;
+        setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &no, sizeof(no));
+        sockaddr_in6 addr{};
+        addr.sin6_family = AF_INET6;
+        addr.sin6_addr = in6addr_any;
+        addr.sin6_port = htons(port);
+        bool ok = (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        int err = ok ? 0 : errno;
+        close(s);
+        return ok || err != EADDRINUSE;
+    };
+    auto can_bind_v4 = [&]() -> bool {
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s < 0) return true;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_port = htons(port);
+        bool ok = (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+        int err = ok ? 0 : errno;
+        close(s);
+        return ok || err != EADDRINUSE;
+    };
+    return can_bind_v6() && can_bind_v4();
+#endif
+}
+
 void open_path(const fs::path& path) {
 #ifdef _WIN32
     ShellExecuteW(nullptr, L"open", path.wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -729,6 +840,58 @@ std::vector<fs::path> pick_files_dialog(
     }
 #endif
     return result;
+}
+
+bool copy_text_to_clipboard(const std::string& text) {
+#ifdef _WIN32
+    std::wstring w = to_wide(text);
+    size_t bytes = (w.size() + 1) * sizeof(wchar_t);
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!hMem) return false;
+    void* ptr = GlobalLock(hMem);
+    if (!ptr) {
+        GlobalFree(hMem);
+        return false;
+    }
+    std::memcpy(ptr, w.c_str(), bytes);
+    GlobalUnlock(hMem);
+
+    bool opened = false;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        if (OpenClipboard(nullptr)) {
+            opened = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    if (!opened) {
+        GlobalFree(hMem);
+        return false;
+    }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
+        CloseClipboard();
+        GlobalFree(hMem);
+        return false;
+    }
+    CloseClipboard();
+    return true;
+#elif defined(__APPLE__)
+    FILE* pipe = popen("pbcopy", "w");
+    if (!pipe) return false;
+    size_t written = fwrite(text.data(), 1, text.size(), pipe);
+    int rc = pclose(pipe);
+    return written == text.size() && rc == 0;
+#else
+    const char* cmds[] = {"wl-copy", "xclip -selection clipboard", "xsel --clipboard --input"};
+    for (const char* cmd : cmds) {
+        FILE* pipe = popen(cmd, "w");
+        if (!pipe) continue;
+        size_t written = fwrite(text.data(), 1, text.size(), pipe);
+        if (pclose(pipe) == 0 && written == text.size()) return true;
+    }
+    return false;
+#endif
 }
 
 bool copy_png_to_clipboard(const fs::path& png_path) {
@@ -859,13 +1022,16 @@ struct ManagedProcess::Impl {
     HANDLE hProcess = nullptr;
     HANDLE hStdinWrite = nullptr;
     std::mutex stdin_mu;
+    std::shared_ptr<std::atomic<bool>> stdout_done = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<bool>> stderr_done = std::make_shared<std::atomic<bool>>(false);
     std::thread stdout_thr;
     std::thread stderr_thr;
     std::thread wait_thr;
 };
 
 static void pump_win_pipe(HANDLE hRead, const std::string& stream_name,
-                          std::function<void(const std::string&, const std::string&)> cb) {
+                          std::function<void(const std::string&, const std::string&)> cb,
+                          std::shared_ptr<std::atomic<bool>> done_flag) {
     char buf[4096];
     std::string acc;
     DWORD got = 0;
@@ -881,6 +1047,7 @@ static void pump_win_pipe(HANDLE hRead, const std::string& stream_name,
     }
     if (!acc.empty() && cb) cb(stream_name, acc);
     CloseHandle(hRead);
+    if (done_flag) done_flag->store(true);
 }
 
 static HANDLE get_kill_on_close_job() {
@@ -904,14 +1071,34 @@ static void join_or_detach(std::thread& t) {
     else t.join();
 }
 
+static void stop_win_pipe_thread(std::thread& t, const std::shared_ptr<std::atomic<bool>>& done) {
+    if (!t.joinable()) return;
+    if (t.get_id() == std::this_thread::get_id()) {
+        t.detach();
+        return;
+    }
+    for (int i = 0; i < 20 && (!done || !done->load()); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    if (done && !done->load()) {
+        HANDLE hThr = static_cast<HANDLE>(t.native_handle());
+        for (int i = 0; i < 15 && !done->load(); ++i) {
+            CancelSynchronousIo(hThr);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+    if (!done || done->load()) t.join();
+    else t.detach();
+}
+
 ManagedProcess::ManagedProcess() = default;
 
 ManagedProcess::~ManagedProcess() {
     kill();
     if (impl_) {
         join_or_detach(impl_->wait_thr);
-        join_or_detach(impl_->stdout_thr);
-        join_or_detach(impl_->stderr_thr);
+        stop_win_pipe_thread(impl_->stdout_thr, impl_->stdout_done);
+        stop_win_pipe_thread(impl_->stderr_thr, impl_->stderr_done);
         if (impl_->hStdinWrite) CloseHandle(impl_->hStdinWrite);
         if (impl_->hProcess) CloseHandle(impl_->hProcess);
     }
@@ -926,46 +1113,88 @@ bool ManagedProcess::start(
     std::string& error_out,
     bool kill_with_parent
 ) {
-    SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    static std::mutex spawn_mu;
+
     HANDLE outR = nullptr, outW = nullptr, errR = nullptr, errW = nullptr, inR = nullptr, inW = nullptr;
-    if (!CreatePipe(&outR, &outW, &sa, 0) || !CreatePipe(&errR, &errW, &sa, 0) || !CreatePipe(&inR, &inW, &sa, 0)) {
-        error_out = "CreatePipe failed";
-        return false;
-    }
-    SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(errR, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+    PROCESS_INFORMATION pi{};
+    BOOL ok = FALSE;
+    DWORD last_err = 0;
 
     std::wstring cmdline = quote_win_arg(exe);
     for (const auto& a : args) {
         cmdline += L" ";
         cmdline += quote_win_arg(a);
     }
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = outW;
-    si.hStdError = errW;
-    si.hStdInput = inR;
-
-    PROCESS_INFORMATION pi{};
     std::wstring wcwd = cwd.empty() ? L"" : cwd.wstring();
-    BOOL ok = CreateProcessW(
-        nullptr, cmdline.data(), nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW, nullptr,
-        wcwd.empty() ? nullptr : wcwd.c_str(),
-        &si, &pi
-    );
-    CloseHandle(outW);
-    CloseHandle(errW);
-    CloseHandle(inR);
+
+    {
+        std::lock_guard<std::mutex> spawn_lk(spawn_mu);
+        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        if (!CreatePipe(&outR, &outW, &sa, 0) || !CreatePipe(&errR, &errW, &sa, 0) || !CreatePipe(&inR, &inW, &sa, 0)) {
+            if (outR) CloseHandle(outR);
+            if (outW) CloseHandle(outW);
+            if (errR) CloseHandle(errR);
+            if (errW) CloseHandle(errW);
+            if (inR) CloseHandle(inR);
+            if (inW) CloseHandle(inW);
+            error_out = "CreatePipe failed";
+            return false;
+        }
+        SetHandleInformation(outR, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(errR, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+
+        STARTUPINFOEXW siex{};
+        siex.StartupInfo.cb = sizeof(siex);
+        siex.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        siex.StartupInfo.hStdOutput = outW;
+        siex.StartupInfo.hStdError = errW;
+        siex.StartupInfo.hStdInput = inR;
+
+        HANDLE inherit_handles[3] = {outW, errW, inR};
+        SIZE_T attr_size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &attr_size);
+        std::vector<uint8_t> attr_buf(attr_size);
+        LPPROC_THREAD_ATTRIBUTE_LIST attr_list = nullptr;
+        DWORD creation_flags = CREATE_NO_WINDOW;
+        if (attr_size > 0) {
+            attr_list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attr_buf.data());
+            if (InitializeProcThreadAttributeList(attr_list, 1, 0, &attr_size)) {
+                if (UpdateProcThreadAttribute(attr_list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                              inherit_handles, sizeof(inherit_handles), nullptr, nullptr)) {
+                    siex.lpAttributeList = attr_list;
+                    creation_flags |= EXTENDED_STARTUPINFO_PRESENT;
+                } else {
+                    DeleteProcThreadAttributeList(attr_list);
+                    attr_list = nullptr;
+                }
+            } else {
+                attr_list = nullptr;
+            }
+        }
+        if (!attr_list) {
+            siex.StartupInfo.cb = sizeof(STARTUPINFOW);
+        }
+
+        ok = CreateProcessW(
+            nullptr, cmdline.data(), nullptr, nullptr, TRUE,
+            creation_flags, nullptr,
+            wcwd.empty() ? nullptr : wcwd.c_str(),
+            &siex.StartupInfo, &pi
+        );
+        if (!ok) last_err = GetLastError();
+        if (attr_list) DeleteProcThreadAttributeList(attr_list);
+
+        CloseHandle(outW);
+        CloseHandle(errW);
+        CloseHandle(inR);
+    }
 
     if (!ok) {
         CloseHandle(outR);
         CloseHandle(errR);
         CloseHandle(inW);
-        error_out = "CreateProcess failed for " + exe + " (err " + std::to_string(GetLastError()) + ")";
+        error_out = "CreateProcess failed for " + exe + " (err " + std::to_string(last_err) + ")";
         return false;
     }
     if (kill_with_parent) {
@@ -982,8 +1211,8 @@ bool ManagedProcess::start(
     running_.store(true);
 
     HANDLE hProc = pi.hProcess;
-    impl_->stdout_thr = std::thread(pump_win_pipe, outR, "stdout", on_line);
-    impl_->stderr_thr = std::thread(pump_win_pipe, errR, "stderr", on_line);
+    impl_->stdout_thr = std::thread(pump_win_pipe, outR, "stdout", on_line, impl_->stdout_done);
+    impl_->stderr_thr = std::thread(pump_win_pipe, errR, "stderr", on_line, impl_->stderr_done);
     impl_->wait_thr = std::thread([this, hProc, on_exit]() {
         WaitForSingleObject(hProc, INFINITE);
         DWORD exit_code = 0;

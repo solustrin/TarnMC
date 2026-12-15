@@ -63,6 +63,9 @@ struct Account {
     std::optional<std::string> refresh_token;
     std::optional<std::string> auth_server_url;
     std::optional<int64_t> expires_at;
+    std::optional<std::string> skin_file;
+    std::string skin_model = "classic"; // classic | slim
+    std::optional<std::string> skin_url;
 };
 
 struct CustomFontEntry {
@@ -235,11 +238,16 @@ inline void from_json(const json& j, ServerProfile& s) {
 }
 
 inline void to_json(json& j, const Account& a) {
-    j = json{{"id", a.id}, {"kind", a.kind}, {"username", a.username}, {"uuid", a.uuid}};
+    j = json{
+        {"id", a.id}, {"kind", a.kind}, {"username", a.username},
+        {"uuid", a.uuid}, {"skin_model", a.skin_model}
+    };
     put_opt(j, "access_token", a.access_token);
     put_opt(j, "refresh_token", a.refresh_token);
     put_opt(j, "auth_server_url", a.auth_server_url);
     put_opt(j, "expires_at", a.expires_at);
+    put_opt(j, "skin_file", a.skin_file);
+    put_opt(j, "skin_url", a.skin_url);
 }
 inline void from_json(const json& j, Account& a) {
     a.id = get_or<std::string>(j, "id", "");
@@ -250,6 +258,9 @@ inline void from_json(const json& j, Account& a) {
     a.refresh_token = get_opt<std::string>(j, "refresh_token");
     a.auth_server_url = get_opt<std::string>(j, "auth_server_url");
     a.expires_at = get_opt<int64_t>(j, "expires_at");
+    a.skin_file = get_opt<std::string>(j, "skin_file");
+    a.skin_model = get_or<std::string>(j, "skin_model", "classic");
+    a.skin_url = get_opt<std::string>(j, "skin_url");
 }
 
 inline void to_json(json& j, const LauncherSettings& s) {

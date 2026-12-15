@@ -12,6 +12,7 @@ set(TARN_SOURCES
     src/java.cpp
     src/loaders.cpp
     src/accounts.cpp
+    src/skins.cpp
     src/minecraft.cpp
     src/modrinth.cpp
     src/servers.cpp
@@ -37,8 +38,8 @@ elseif(APPLE)
         OUTPUT_NAME "Tarn"
         MACOSX_BUNDLE_BUNDLE_NAME "Tarn"
         MACOSX_BUNDLE_GUI_IDENTIFIER "dev.tarn.launcher"
-        MACOSX_BUNDLE_SHORT_VERSION_STRING "2.1.0"
-        MACOSX_BUNDLE_BUNDLE_VERSION "2.1.0"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "2.2.0"
+        MACOSX_BUNDLE_BUNDLE_VERSION "2.2.0"
     )
     target_include_directories(tarn PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party
@@ -48,7 +49,9 @@ elseif(APPLE)
     target_link_libraries(tarn PRIVATE
         CURL::libcurl
         "-framework Cocoa"
+        "-framework CoreFoundation"
         "-framework WebKit"
+        "-framework Security"
     )
 else()
     add_executable(tarn ${TARN_SOURCES})

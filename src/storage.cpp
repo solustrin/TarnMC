@@ -60,12 +60,13 @@ LauncherPaths LauncherPaths::init() {
     p.fonts_dir = p.root / "fonts";
     p.media_dir = p.root / "media";
     p.authlib_dir = p.root / "authlib";
+    p.skins_dir = p.root / "skins";
 
     std::error_code ec;
     for (const auto* d : {&p.root, &p.meta_dir, &p.assets_dir, &p.libraries_dir,
                           &p.versions_dir, &p.runtimes_dir, &p.instances_dir,
                           &p.mod_library_dir, &p.servers_dir, &p.fonts_dir,
-                          &p.media_dir, &p.authlib_dir}) {
+                          &p.media_dir, &p.authlib_dir, &p.skins_dir}) {
         fs::create_directories(*d, ec);
     }
     return p;
@@ -134,6 +135,16 @@ std::string LauncherPaths::media_data_uri(const std::string& filename) const {
     else if (ext == ".webp") mime = "image/webp";
     else if (ext == ".gif") mime = "image/gif";
     return "data:" + mime + ";base64," + plat::base64_encode(bytes.data(), bytes.size());
+}
+
+std::string LauncherPaths::skin_data_uri(const std::string& filename) const {
+    if (filename.empty()) return "";
+    fs::path path = skins_dir / filename;
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return "";
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (bytes.empty()) return "";
+    return "data:image/png;base64," + plat::base64_encode(bytes.data(), bytes.size());
 }
 
 void link_or_copy(const fs::path& src, const fs::path& dst) {

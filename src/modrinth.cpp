@@ -17,7 +17,7 @@ namespace {
 constexpr const char* API_BASE = "https://api.modrinth.com/v2";
 
 json mr_get(const std::string& url) {
-    auto r = plat::http_request("GET", url, "", {{"User-Agent", "TarnLauncher/2.1.0"}});
+    auto r = plat::http_request("GET", url, "", {{"User-Agent", "TarnLauncher/2.2.0"}});
     if (!r.error.empty() || r.status < 200 || r.status >= 300) {
         throw std::runtime_error("Modrinth request failed (" + std::to_string(r.status) + "): " + r.error);
     }

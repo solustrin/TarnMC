@@ -24,6 +24,7 @@ cl /nologo /std:c++20 /EHsc /O2 /MT /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN
   "%~dp0src\java.cpp" ^
   "%~dp0src\loaders.cpp" ^
   "%~dp0src\accounts.cpp" ^
+  "%~dp0src\skins.cpp" ^
   "%~dp0src\minecraft.cpp" ^
   "%~dp0src\modrinth.cpp" ^
   "%~dp0src\servers.cpp" ^

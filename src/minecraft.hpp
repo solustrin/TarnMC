@@ -29,12 +29,20 @@ struct LaunchCallbacks {
     std::function<void(const std::string& filename)> on_screenshot_copied;
 };
 
+struct LocalSkinConfig {
+    std::string api_url;
+    std::string prefetched_b64;
+    std::string textures_value;
+    std::string textures_signature;
+};
+
 std::shared_ptr<plat::ManagedProcess> launch_instance(
     const LauncherPaths& paths,
     const Instance& instance,
     const Account& account,
     const LauncherSettings& settings,
-    const LaunchCallbacks& cb
+    const LaunchCallbacks& cb,
+    const LocalSkinConfig& local_skin = {}
 );
 
 } // namespace tarn::mc

@@ -341,12 +341,15 @@
             <div class="view-top-row">
               <div>
                 <h2>Accounts</h2>
-                <p class="sub">Offline, Ely.by, custom Authlib-Injector, or Microsoft MSA</p>
+                <p class="sub">Offline, Ely.by, custom Authlib-Injector, or Microsoft MSA — with built-in skin changer</p>
               </div>
-              <button class="btn btn-primary" id="open-add-account-btn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                <span>Add Account</span>
-              </button>
+              <div class="btn-row">
+                <button class="btn btn-secondary" id="open-active-skin-btn">Skin Changer</button>
+                <button class="btn btn-primary" id="open-add-account-btn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                  <span>Add Account</span>
+                </button>
+              </div>
             </div>
             <div class="accounts-grid" id="accounts-grid"></div>
           </section>
@@ -960,6 +963,87 @@
             <p class="sub" id="acc-msa-status">Waiting for confirmation...</p>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: SKIN CHANGER -->
+  <div class="modal-backdrop hidden" id="modal-skin-changer">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div class="skin-modal-title">
+          <h3>Skin Changer</h3>
+          <span class="tag" id="skin-acc-kind-tag">offline</span>
+        </div>
+        <button class="icon-close" data-close-modal="modal-skin-changer">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="skin-modal-grid">
+          <div class="skin-stage-wrap">
+            <div class="skin-stage" id="skin-stage">
+              <canvas id="skin-preview-canvas" width="240" height="310"></canvas>
+              <div class="skin-stage-hint">Drag to rotate</div>
+            </div>
+            <div class="skin-stage-bar">
+              <button type="button" class="btn btn-ghost btn-xs" id="skin-view-front-btn">Front</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="skin-view-back-btn">Back</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="skin-spin-toggle-btn">Auto-Spin</button>
+            </div>
+          </div>
+
+          <div class="skin-controls">
+            <div class="skin-acc-banner">
+              <div>
+                <div class="inst-name" id="skin-acc-name">Player</div>
+                <div class="sub" id="skin-acc-sub">Local / Offline Account</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-xs hidden" id="skin-refresh-btn">Refresh</button>
+            </div>
+
+            <div class="skin-info-note" id="skin-info-note">
+              Offline skins are injected automatically in-game via Tarn's local skin server (works in singleplayer &amp; offline-mode servers).
+            </div>
+
+            <div id="skin-edit-controls">
+              <div class="field-row">
+                <label>Player Model</label>
+                <div class="segmented" id="skin-model-seg">
+                  <button type="button" data-val="classic" class="active">Classic (Steve)</button>
+                  <button type="button" data-val="slim">Slim (Alex)</button>
+                </div>
+              </div>
+
+              <div class="field-row">
+                <label>Upload Skin PNG <span class="sub">(64×64 or 64×32)</span></label>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-secondary btn-sm" id="skin-pick-file-btn">Choose PNG File...</button>
+                  <span class="sub" id="skin-file-status">No new file selected</span>
+                </div>
+              </div>
+
+              <div class="field-row">
+                <label>Or Import from Minecraft Username</label>
+                <div class="input-with-btn">
+                  <input type="text" id="skin-mc-username" placeholder="e.g. Notch, Jeb_" maxlength="32" />
+                  <button type="button" class="btn btn-secondary btn-sm" id="skin-fetch-user-btn">Fetch</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="skin-elyby-box" class="hidden">
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary btn-sm" id="skin-open-elyby-btn">Open Ely.by Skins</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="skin-elyby-refresh-btn">Refresh from Ely.by</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger btn-sm" id="skin-reset-btn">Reset to Default</button>
+        <div style="flex:1"></div>
+        <button type="button" class="btn btn-ghost" data-close-modal="modal-skin-changer">Close</button>
+        <button type="button" class="btn btn-primary" id="skin-apply-btn">Apply Skin</button>
       </div>
     </div>
   </div>

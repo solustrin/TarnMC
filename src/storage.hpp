@@ -23,6 +23,7 @@ struct LauncherPaths {
     fs::path fonts_dir;
     fs::path media_dir;
     fs::path authlib_dir;
+    fs::path skins_dir;
 
     static LauncherPaths init();
 
@@ -37,6 +38,7 @@ struct LauncherPaths {
 
     std::string font_data_uri(const CustomFontEntry& entry) const;
     std::string media_data_uri(const std::string& filename) const;
+    std::string skin_data_uri(const std::string& filename) const;
 };
 
 void link_or_copy(const fs::path& src, const fs::path& dst);

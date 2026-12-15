@@ -86,6 +86,7 @@ const state = {
   },
   customFontAssets: [],
   customIconUris: {},
+  accountSkinUris: {},
   backgroundDataUri: null,
   sidebarMediaDataUri: null,
   runningIds: new Set(),
@@ -122,6 +123,7 @@ const state = {
   srvMrLoading: false,
   // Modals & Console
   editingInstanceId: null,
+  skinModal: { accountId: null, model: 'classic', pendingToken: null, previewUri: null },
   msaPollTimer: null,
   logs: [],
   launchStatusText: null,
@@ -508,10 +510,63 @@ function switchView(viewName) {
   }
 }
 
-/* ---------- Accounts ---------- */
+/* ---------- Reliable Native Clipboard ---------- */
+async function copyTextToClipboard(text, successMsg = null) {
+  if (text === undefined || text === null || String(text).length === 0) return false;
+  const str = String(text);
+  try {
+    await invoke('copy_to_clipboard', { text: str });
+    if (successMsg) toast(successMsg, 'success');
+    return true;
+  } catch (_) {
+    // Fallback for non-native preview environments
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = str;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) {
+        if (successMsg) toast(successMsg, 'success');
+        return true;
+      }
+    } catch (__) {}
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(str);
+        if (successMsg) toast(successMsg, 'success');
+        return true;
+      }
+    } catch (__) {}
+    toast('Could not copy to clipboard', 'error');
+    return false;
+  }
+}
+
+/* ---------- Accounts & Skin Changer ---------- */
 function getActiveAccount() {
   const list = state.data.accounts || [];
   return list.find((a) => a.id === state.data.active_account_id) || list[0] || null;
+}
+
+function drawSkinFaceOnCanvas(canvas, dataUri) {
+  if (!canvas || !dataUri) return;
+  const img = new Image();
+  img.onload = () => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const scale = Math.max(1, img.width / 64);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = false;
+    // Base head front face: (8, 8, 8, 8)
+    ctx.drawImage(img, 8 * scale, 8 * scale, 8 * scale, 8 * scale, 0, 0, canvas.width, canvas.height);
+    // Hat overlay front face: (40, 8, 8, 8)
+    ctx.drawImage(img, 40 * scale, 8 * scale, 8 * scale, 8 * scale, 0, 0, canvas.width, canvas.height);
+  };
+  img.src = dataUri;
 }
 
 function renderAccountChip() {
@@ -519,6 +574,8 @@ function renderAccountChip() {
   const dot = document.getElementById('tb-acc-avatar');
   const name = document.getElementById('tb-acc-name');
   const kind = document.getElementById('tb-acc-type');
+  dot.innerHTML = '';
+  dot.classList.remove('has-skin');
   if (!acc) {
     dot.style.opacity = '0.35';
     name.textContent = 'Add Account';
@@ -528,12 +585,24 @@ function renderAccountChip() {
     name.textContent = acc.username;
     const labels = { offline: 'Offline', elyby: 'Ely.by', authlib: 'Authlib', microsoft: 'MSA' };
     kind.textContent = labels[acc.kind] || acc.kind;
+    const skinUri = state.accountSkinUris[acc.id];
+    if (skinUri) {
+      dot.classList.add('has-skin');
+      const c = document.createElement('canvas');
+      c.width = 18;
+      c.height = 18;
+      dot.appendChild(c);
+      drawSkinFaceOnCanvas(c, skinUri);
+    }
   }
 }
 
 function renderAccountsView() {
   const grid = document.getElementById('accounts-grid');
   const active = getActiveAccount();
+  const topSkinBtn = document.getElementById('open-active-skin-btn');
+  if (topSkinBtn) topSkinBtn.classList.toggle('hidden', !state.data.accounts.length);
+
   if (!state.data.accounts.length) {
     grid.innerHTML = `<div class="empty-state">
       <strong>No accounts added</strong>
@@ -546,25 +615,39 @@ function renderAccountsView() {
   grid.innerHTML = state.data.accounts
     .map((acc) => {
       const isActive = active && active.id === acc.id;
+      const skinUri = state.accountSkinUris[acc.id];
+      const hasCustomSkin = !!skinUri;
+      const modelLabel = acc.skin_model === 'slim' ? 'Slim' : 'Classic';
       return `<div class="account-card ${isActive ? 'active-account' : ''}">
         <div class="acc-head">
-          <div class="acc-avatar">${escapeHtml(acc.username.slice(0, 1).toUpperCase())}</div>
+          <div class="acc-avatar" data-acc-avatar="${acc.id}">${
+            hasCustomSkin
+              ? `<canvas width="38" height="38" data-face-canvas="${acc.id}"></canvas>`
+              : escapeHtml(acc.username.slice(0, 1).toUpperCase())
+          }</div>
           <div>
             <div class="inst-name">${escapeHtml(acc.username)}</div>
             <div class="inst-tags">
               <span class="tag">${escapeHtml(acc.kind)}</span>
               ${isActive ? '<span class="tag live">Active</span>' : ''}
+              ${hasCustomSkin ? `<span class="tag">${modelLabel} Skin</span>` : ''}
             </div>
           </div>
         </div>
         <div class="acc-uuid">${escapeHtml(acc.uuid)}</div>
         <div class="btn-row">
           ${!isActive ? `<button class="btn btn-secondary btn-xs" data-use-acc="${acc.id}">Select</button>` : ''}
+          <button class="btn btn-secondary btn-xs" data-skin-acc="${acc.id}">Skin</button>
           <button class="btn btn-danger btn-xs" data-del-acc="${acc.id}">Remove</button>
         </div>
       </div>`;
     })
     .join('');
+
+  grid.querySelectorAll('[data-face-canvas]').forEach((c) => {
+    const uri = state.accountSkinUris[c.dataset.faceCanvas];
+    if (uri) drawSkinFaceOnCanvas(c, uri);
+  });
 
   grid.querySelectorAll('[data-use-acc]').forEach((b) => {
     b.addEventListener('click', async () => {
@@ -574,6 +657,9 @@ function renderAccountsView() {
       renderAccountsView();
     });
   });
+  grid.querySelectorAll('[data-skin-acc]').forEach((b) => {
+    b.addEventListener('click', () => openSkinModal(b.dataset.skinAcc));
+  });
   grid.querySelectorAll('[data-del-acc]').forEach((b) => {
     b.addEventListener('click', async () => {
       await invoke('delete_account', { accountId: b.dataset.delAcc });
@@ -581,6 +667,327 @@ function renderAccountsView() {
       toast('Account removed');
     });
   });
+}
+
+/* ---------- Interactive 3D Minecraft Skin Viewer (Pure Canvas) ---------- */
+const skinViewer = {
+  yaw: 0.42,
+  pitch: 0.16,
+  autoSpin: true,
+  dragging: false,
+  lastX: 0,
+  lastY: 0,
+  rafId: null,
+  lastTime: 0,
+  walkPhase: 0,
+  model: 'classic',
+  skinImg: null,
+  defaultSkinCanvas: null,
+
+  getDefaultSkin() {
+    if (this.defaultSkinCanvas) return this.defaultSkinCanvas;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    const fill = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
+    // Classic Steve-inspired clean procedural texture
+    fill(0, 0, 32, 16, '#c69774'); // head skin
+    fill(0, 0, 32, 8, '#3b2718');  // top hair
+    fill(8, 8, 8, 2, '#3b2718');   // forehead hair
+    fill(0, 8, 8, 3, '#3b2718');   // side hair
+    fill(16, 8, 8, 3, '#3b2718');
+    fill(24, 8, 8, 6, '#3b2718');  // back hair
+    fill(9, 11, 1, 1, '#ffffff'); fill(10, 11, 1, 1, '#4b3bb8'); // left eye
+    fill(13, 11, 1, 1, '#4b3bb8'); fill(14, 11, 1, 1, '#ffffff'); // right eye
+    fill(11, 12, 2, 1, '#a97455'); // nose
+    fill(10, 14, 4, 1, '#6f422b'); // mouth
+    fill(16, 16, 24, 16, '#00a8a8'); // torso cyan shirt
+    fill(22, 20, 4, 2, '#c69774');   // collar V
+    fill(40, 16, 16, 16, '#c69774'); // right arm skin
+    fill(40, 16, 16, 7, '#00a8a8');  // right sleeve
+    fill(32, 48, 16, 16, '#c69774'); // left arm skin
+    fill(32, 48, 16, 7, '#00a8a8');  // left sleeve
+    fill(0, 16, 16, 16, '#3c44aa');  // right leg jeans
+    fill(0, 29, 16, 3, '#575757');   // right shoe
+    fill(16, 48, 16, 16, '#3c44aa'); // left leg jeans
+    fill(16, 61, 16, 3, '#575757');  // left shoe
+    this.defaultSkinCanvas = c;
+    return c;
+  },
+
+  setSkin(dataUri, model) {
+    this.model = model === 'slim' ? 'slim' : 'classic';
+    if (!dataUri) {
+      this.skinImg = this.getDefaultSkin();
+      this.draw();
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      this.skinImg = img;
+      this.draw();
+    };
+    img.onerror = () => {
+      this.skinImg = this.getDefaultSkin();
+      this.draw();
+    };
+    img.src = dataUri;
+  },
+
+  startLoop() {
+    if (this.rafId) return;
+    this.lastTime = performance.now();
+    const tick = (now) => {
+      const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+      this.lastTime = now;
+      if (this.autoSpin && !this.dragging) {
+        this.yaw += dt * 0.72;
+      }
+      this.walkPhase += dt * 2.2;
+      this.draw();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  },
+
+  stopLoop() {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  },
+
+  draw() {
+    const canvas = document.getElementById('skin-preview-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const src = this.skinImg || this.getDefaultSkin();
+    const imgW = src.width || 64;
+    const imgH = src.height || 64;
+    const sc = imgW / 64;
+    const isModern = imgH >= imgW; // 64x64 (or HD square) vs legacy 64x32
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Subtle ground shadow
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(canvas.width / 2, canvas.height - 24, 52, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    const scalePx = 6.9;
+    const cx = canvas.width / 2;
+    const cyOff = canvas.height / 2 + 4;
+
+    const project = (x, y, z) => {
+      // Rotate around Y (yaw), then X (pitch)
+      const x1 = x * cy + z * sy;
+      const z1 = -x * sy + z * cy;
+      const y2 = y * cp - z1 * sp;
+      const z2 = y * sp + z1 * cp;
+      return { x: cx + x1 * scalePx, y: cyOff - y2 * scalePx, z: z2 };
+    };
+
+    const faces = [];
+    const addBox = (bx, by, bz, w, h, d, uvX, uvY, uvW, uvH, uvD, rotX = 0, pivotY = 0, mirrorX = false, isOverlay = false) => {
+      const hw = w / 2, hh = h / 2, hd = d / 2;
+      const cr = Math.cos(rotX), sr = Math.sin(rotX);
+      const vtx = (lx, ly, lz) => {
+        // Rotate locally around X at pivotY (relative to box center)
+        const ry = ly - pivotY;
+        const ny = ry * cr - lz * sr + pivotY;
+        const nz = ry * sr + lz * cr;
+        return project(bx + lx, by + ny, bz + nz);
+      };
+
+      const defs = [
+        // Front (+Z)
+        { p: [vtx(-hw, hh, hd), vtx(hw, hh, hd), vtx(-hw, -hh, hd), vtx(hw, -hh, hd)],
+          uv: [uvX + uvD, uvY + uvD, uvW, uvH], flip: mirrorX, shade: 1.0 },
+        // Back (-Z)
+        { p: [vtx(hw, hh, -hd), vtx(-hw, hh, -hd), vtx(hw, -hh, -hd), vtx(-hw, -hh, -hd)],
+          uv: [uvX + uvD + uvW + uvD, uvY + uvD, uvW, uvH], flip: mirrorX, shade: 0.86 },
+        // Right side of character (-X in screen when facing +Z)
+        { p: [vtx(-hw, hh, -hd), vtx(-hw, hh, hd), vtx(-hw, -hh, -hd), vtx(-hw, -hh, hd)],
+          uv: [uvX, uvY + uvD, uvD, uvH], flip: mirrorX, shade: 0.90 },
+        // Left side of character (+X)
+        { p: [vtx(hw, hh, hd), vtx(hw, hh, -hd), vtx(hw, -hh, hd), vtx(hw, -hh, -hd)],
+          uv: [uvX + uvD + uvW, uvY + uvD, uvD, uvH], flip: mirrorX, shade: 0.82 },
+        // Top (+Y)
+        { p: [vtx(-hw, hh, -hd), vtx(hw, hh, -hd), vtx(-hw, hh, hd), vtx(hw, hh, hd)],
+          uv: [uvX + uvD, uvY, uvW, uvD], flip: mirrorX, shade: 1.04 },
+        // Bottom (-Y)
+        { p: [vtx(-hw, -hh, hd), vtx(hw, -hh, hd), vtx(-hw, -hh, -hd), vtx(hw, -hh, -hd)],
+          uv: [uvX + uvD + uvW, uvY, uvW, uvD], flip: mirrorX, shade: 0.72 },
+      ];
+
+      for (const f of defs) {
+        const [p0, p1, p2, p3] = f.p;
+        // Backface cull in 2D screen space (cross product of (p1-p0) x (p2-p0))
+        const cross = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+        if (cross <= 0.01) continue;
+        const depth = (p0.z + p1.z + p2.z + p3.z) * 0.25;
+        faces.push({ p0, p1, p2, uv: f.uv, flip: f.flip, shade: f.shade, isOverlay, depth });
+      }
+    };
+
+    const slim = this.model === 'slim';
+    const armW = slim ? 3 : 4;
+    const armX = 4 + armW / 2;
+    const swing = Math.sin(this.walkPhase) * 0.14;
+
+    // Base body parts (center Y: feet at -16, head top at +16)
+    addBox(0, 12, 0, 8, 8, 8, 0, 0, 8, 8, 8);                                    // Head
+    addBox(0, 2, 0, 8, 12, 4, 16, 16, 8, 12, 4);                                 // Torso
+    addBox(-armX, 2, 0, armW, 12, 4, 40, 16, armW, 12, 4, swing, 4);             // Right Arm
+    if (isModern) {
+      addBox(armX, 2, 0, armW, 12, 4, 32, 48, armW, 12, 4, -swing, 4);           // Left Arm
+    } else {
+      addBox(armX, 2, 0, armW, 12, 4, 40, 16, armW, 12, 4, -swing, 4, true);     // Legacy mirrored
+    }
+    addBox(-2, -10, 0, 4, 12, 4, 0, 16, 4, 12, 4, -swing * 0.65, 6);             // Right Leg
+    if (isModern) {
+      addBox(2, -10, 0, 4, 12, 4, 16, 48, 4, 12, 4, swing * 0.65, 6);            // Left Leg
+    } else {
+      addBox(2, -10, 0, 4, 12, 4, 0, 16, 4, 12, 4, swing * 0.65, 6, true);       // Legacy mirrored
+    }
+
+    // Outer overlay layers (slightly inflated)
+    addBox(0, 12, 0, 8.75, 8.75, 8.75, 32, 0, 8, 8, 8, 0, 0, false, true);                          // Hat
+    if (isModern) {
+      addBox(0, 2, 0, 8.5, 12.5, 4.5, 16, 32, 8, 12, 4, 0, 0, false, true);                         // Jacket
+      addBox(-armX, 2, 0, armW + 0.5, 12.5, 4.5, 40, 32, armW, 12, 4, swing, 4, false, true);       // Right Sleeve
+      addBox(armX, 2, 0, armW + 0.5, 12.5, 4.5, 48, 48, armW, 12, 4, -swing, 4, false, true);       // Left Sleeve
+      addBox(-2, -10, 0, 4.5, 12.5, 4.5, 0, 32, 4, 12, 4, -swing * 0.65, 6, false, true);           // Right Pants
+      addBox(2, -10, 0, 4.5, 12.5, 4.5, 0, 48, 4, 12, 4, swing * 0.65, 6, false, true);             // Left Pants
+    }
+
+    // Painter's algorithm: back to front
+    faces.sort((a, b) => a.depth - b.depth);
+
+    for (const f of faces) {
+      const [u, v, uw, uh] = f.uv;
+      const sx = u * sc, sy = v * sc, sw = uw * sc, sh = uh * sc;
+      const p0 = f.flip ? f.p1 : f.p0;
+      const p1 = f.flip ? f.p0 : f.p1;
+      const p2 = f.flip ? { x: f.p1.x + (f.p2.x - f.p0.x), y: f.p1.y + (f.p2.y - f.p0.y) } : f.p2;
+
+      const ux = (p1.x - p0.x) / uw;
+      const uy = (p1.y - p0.y) / uw;
+      const vx = (p2.x - p0.x) / uh;
+      const vy = (p2.y - p0.y) / uh;
+
+      ctx.save();
+      ctx.setTransform(ux, uy, vx, vy, p0.x, p0.y);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(src, sx, sy, sw, sh, 0, 0, uw, uh);
+      if (!f.isOverlay && f.shade < 0.99) {
+        ctx.fillStyle = `rgba(0,0,0,${(1 - f.shade).toFixed(2)})`;
+        ctx.fillRect(0, 0, uw, uh);
+      }
+      ctx.restore();
+    }
+  }
+};
+
+function openSkinModal(accountId) {
+  const acc = (state.data.accounts || []).find((a) => a.id === accountId) || getActiveAccount();
+  if (!acc) {
+    toast('Add an account first.', 'error');
+    return;
+  }
+  state.skinModal = {
+    accountId: acc.id,
+    model: acc.skin_model === 'slim' ? 'slim' : 'classic',
+    pendingToken: null,
+    previewUri: state.accountSkinUris[acc.id] || null,
+  };
+
+  document.getElementById('skin-acc-name').textContent = acc.username;
+  const kindLabels = {
+    offline: 'Local / Offline Account',
+    microsoft: 'Microsoft Account (Mojang)',
+    authlib: 'Custom Authlib-Injector Account',
+    elyby: 'Ely.by Account',
+  };
+  document.getElementById('skin-acc-sub').textContent = kindLabels[acc.kind] || acc.kind;
+  document.getElementById('skin-acc-kind-tag').textContent = acc.kind;
+  document.getElementById('skin-file-status').textContent = state.skinModal.previewUri ? 'Using current skin' : 'Default Steve';
+  document.getElementById('skin-mc-username').value = '';
+
+  const noteEl = document.getElementById('skin-info-note');
+  const editWrap = document.getElementById('skin-edit-controls');
+  const elyBox = document.getElementById('skin-elyby-box');
+  const refreshBtn = document.getElementById('skin-refresh-btn');
+  const applyBtn = document.getElementById('skin-apply-btn');
+  const resetBtn = document.getElementById('skin-reset-btn');
+  applyBtn.disabled = false;
+  applyBtn.textContent = 'Apply Skin';
+
+  if (acc.kind === 'offline') {
+    noteEl.textContent = "Offline skins are injected automatically in-game via Tarn's built-in local skin server (works in singleplayer & offline-mode servers).";
+    editWrap.classList.remove('hidden');
+    elyBox.classList.add('hidden');
+    refreshBtn.classList.add('hidden');
+    applyBtn.classList.remove('hidden');
+    resetBtn.classList.remove('hidden');
+  } else if (acc.kind === 'microsoft') {
+    noteEl.textContent = 'Uploads directly to your official Minecraft Java profile via Microsoft Services (visible on all multiplayer servers).';
+    editWrap.classList.remove('hidden');
+    elyBox.classList.add('hidden');
+    refreshBtn.classList.remove('hidden');
+    applyBtn.classList.remove('hidden');
+    resetBtn.classList.remove('hidden');
+  } else if (acc.kind === 'authlib') {
+    noteEl.textContent = 'Uploads directly to your configured Authlib-Injector / Yggdrasil skin server.';
+    editWrap.classList.remove('hidden');
+    elyBox.classList.add('hidden');
+    refreshBtn.classList.remove('hidden');
+    applyBtn.classList.remove('hidden');
+    resetBtn.classList.remove('hidden');
+  } else {
+    noteEl.textContent = 'Ely.by skins are hosted on ely.by/skins. Update your skin on Ely.by, then click Refresh to sync your preview here.';
+    editWrap.classList.add('hidden');
+    elyBox.classList.remove('hidden');
+    refreshBtn.classList.add('hidden');
+    applyBtn.classList.add('hidden');
+    resetBtn.classList.add('hidden');
+  }
+
+  setSegmented('#skin-model-seg', state.skinModal.model);
+  openModal('modal-skin-changer');
+  skinViewer.yaw = 0.42;
+  skinViewer.pitch = 0.16;
+  skinViewer.autoSpin = true;
+  document.getElementById('skin-spin-toggle-btn').classList.add('active');
+  skinViewer.setSkin(state.skinModal.previewUri, state.skinModal.model);
+  skinViewer.startLoop();
+
+  // If online account has no cached skin yet, fetch silently in background
+  if (acc.kind !== 'offline' && !state.skinModal.previewUri) {
+    invoke('refresh_account_skin', { accountId: acc.id })
+      .then((res) => {
+        if (res && res.data_uri && state.skinModal.accountId === acc.id && !state.skinModal.pendingToken) {
+          state.accountSkinUris[acc.id] = res.data_uri;
+          state.skinModal.previewUri = res.data_uri;
+          state.skinModal.model = res.account?.skin_model === 'slim' ? 'slim' : 'classic';
+          setSegmented('#skin-model-seg', state.skinModal.model);
+          skinViewer.setSkin(res.data_uri, state.skinModal.model);
+          document.getElementById('skin-file-status').textContent = 'Synced live skin';
+          renderAccountChip();
+          renderAccountsView();
+        }
+      })
+      .catch(() => {});
+  }
 }
 
 /* ---------- Instances & Bottom Play Dock ---------- */
@@ -1536,8 +1943,7 @@ function renderServersView() {
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       const ip = el.dataset.copyCardIp;
-      navigator.clipboard?.writeText(ip);
-      toast(`Copied ${ip}`, 'success');
+      copyTextToClipboard(ip, `Copied ${ip}`);
     });
   });
 
@@ -1620,8 +2026,7 @@ function renderSelectedServerIps() {
   `;
   strip.querySelectorAll('[data-copy-ip]').forEach((b) => {
     b.addEventListener('click', () => {
-      navigator.clipboard?.writeText(b.dataset.copyIp);
-      toast(`Copied ${b.dataset.copyIp}`, 'success');
+      copyTextToClipboard(b.dataset.copyIp, `Copied ${b.dataset.copyIp}`);
     });
   });
 }
@@ -2171,6 +2576,9 @@ function closeModal(id) {
     clearInterval(state.msaPollTimer);
     state.msaPollTimer = null;
   }
+  if (id === 'modal-skin-changer') {
+    skinViewer.stopLoop();
+  }
 }
 function switchModalTab(tabsSel, modalSel, tabKey) {
   document.querySelectorAll(`${tabsSel} button`).forEach((b) => b.classList.toggle('active', b.dataset.tab === tabKey));
@@ -2505,8 +2913,7 @@ function wireEvents() {
   });
   document.getElementById('tunnel-copy-addr-btn').addEventListener('click', () => {
     if (state.tunnel.public_address) {
-      navigator.clipboard?.writeText(state.tunnel.public_address);
-      toast(`Copied ${state.tunnel.public_address}`, 'success');
+      copyTextToClipboard(state.tunnel.public_address, `Copied ${state.tunnel.public_address}`);
     }
   });
 
@@ -2638,8 +3045,196 @@ function wireEvents() {
     renderServerConsole();
   });
 
-  // Accounts
+  // Accounts & Skin Changer
   document.getElementById('open-add-account-btn').addEventListener('click', () => openModal('modal-add-account'));
+  document.getElementById('open-active-skin-btn').addEventListener('click', () => {
+    const active = getActiveAccount();
+    if (active) openSkinModal(active.id);
+    else toast('Add an account first.', 'error');
+  });
+
+  // Skin Changer Preview Drag & Controls
+  const skinStage = document.getElementById('skin-stage');
+  skinStage.addEventListener('pointerdown', (e) => {
+    skinViewer.dragging = true;
+    skinViewer.lastX = e.clientX;
+    skinViewer.lastY = e.clientY;
+    skinStage.setPointerCapture(e.pointerId);
+  });
+  skinStage.addEventListener('pointermove', (e) => {
+    if (!skinViewer.dragging) return;
+    const dx = e.clientX - skinViewer.lastX;
+    const dy = e.clientY - skinViewer.lastY;
+    skinViewer.lastX = e.clientX;
+    skinViewer.lastY = e.clientY;
+    skinViewer.yaw += dx * 0.015;
+    skinViewer.pitch = Math.max(-0.55, Math.min(0.65, skinViewer.pitch + dy * 0.012));
+    skinViewer.draw();
+  });
+  const endSkinDrag = () => { skinViewer.dragging = false; };
+  skinStage.addEventListener('pointerup', endSkinDrag);
+  skinStage.addEventListener('pointercancel', endSkinDrag);
+
+  document.getElementById('skin-view-front-btn').addEventListener('click', () => {
+    skinViewer.autoSpin = false;
+    document.getElementById('skin-spin-toggle-btn').classList.remove('active');
+    skinViewer.yaw = 0.25;
+    skinViewer.pitch = 0.14;
+    skinViewer.draw();
+  });
+  document.getElementById('skin-view-back-btn').addEventListener('click', () => {
+    skinViewer.autoSpin = false;
+    document.getElementById('skin-spin-toggle-btn').classList.remove('active');
+    skinViewer.yaw = Math.PI + 0.25;
+    skinViewer.pitch = 0.14;
+    skinViewer.draw();
+  });
+  document.getElementById('skin-spin-toggle-btn').addEventListener('click', (e) => {
+    skinViewer.autoSpin = !skinViewer.autoSpin;
+    e.currentTarget.classList.toggle('active', skinViewer.autoSpin);
+  });
+
+  document.querySelectorAll('#skin-model-seg button').forEach((b) => {
+    b.addEventListener('click', () => {
+      state.skinModal.model = b.dataset.val;
+      setSegmented('#skin-model-seg', b.dataset.val);
+      skinViewer.setSkin(state.skinModal.previewUri, state.skinModal.model);
+    });
+  });
+
+  document.getElementById('skin-pick-file-btn').addEventListener('click', async () => {
+    try {
+      const res = await invoke('pick_skin_file');
+      if (!res) return;
+      state.skinModal.pendingToken = res.token;
+      state.skinModal.previewUri = res.data_uri;
+      document.getElementById('skin-file-status').textContent = `${res.filename} (${res.width}×${res.height})`;
+      skinViewer.setSkin(res.data_uri, state.skinModal.model);
+    } catch (e) {
+      toast(String(e), 'error');
+    }
+  });
+
+  const doFetchUsernameSkin = async () => {
+    const uname = document.getElementById('skin-mc-username').value.trim();
+    if (!uname) { toast('Enter a Minecraft username to fetch.', 'error'); return; }
+    const btn = document.getElementById('skin-fetch-user-btn');
+    btn.disabled = true;
+    btn.textContent = 'Fetching...';
+    try {
+      const res = await invoke('fetch_username_skin', { username: uname });
+      state.skinModal.pendingToken = res.token;
+      state.skinModal.previewUri = res.data_uri;
+      state.skinModal.model = res.model === 'slim' ? 'slim' : 'classic';
+      setSegmented('#skin-model-seg', state.skinModal.model);
+      document.getElementById('skin-file-status').textContent = `Imported from ${res.username} (${state.skinModal.model})`;
+      skinViewer.setSkin(res.data_uri, state.skinModal.model);
+      toast(`Loaded ${res.username}'s skin — click Apply Skin to save`, 'success');
+    } catch (e) {
+      toast(String(e), 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Fetch';
+    }
+  };
+  document.getElementById('skin-fetch-user-btn').addEventListener('click', doFetchUsernameSkin);
+  document.getElementById('skin-mc-username').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') doFetchUsernameSkin();
+  });
+
+  const updateAccountInState = (updatedAcc) => {
+    if (!updatedAcc || !updatedAcc.id) return;
+    const idx = (state.data.accounts || []).findIndex((a) => a.id === updatedAcc.id);
+    if (idx >= 0) state.data.accounts[idx] = updatedAcc;
+  };
+
+  document.getElementById('skin-apply-btn').addEventListener('click', async () => {
+    const aid = state.skinModal.accountId;
+    if (!aid) return;
+    const acc = (state.data.accounts || []).find((a) => a.id === aid);
+    const btn = document.getElementById('skin-apply-btn');
+    btn.disabled = true;
+    btn.textContent = 'Applying...';
+    let timer = null;
+    try {
+      const timeoutMs = acc && acc.kind === 'offline' ? 12000 : 30000;
+      const res = await Promise.race([
+        invoke('apply_account_skin', {
+          accountId: aid,
+          model: state.skinModal.model,
+          pendingToken: state.skinModal.pendingToken || '',
+        }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Applying skin timed out. Please try again.')), timeoutMs);
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      state.skinModal.pendingToken = null;
+      if (res?.account) updateAccountInState(res.account);
+      if (state.skinModal.previewUri) {
+        state.accountSkinUris[aid] = state.skinModal.previewUri;
+      }
+      renderAccountChip();
+      renderAccountsView();
+      skinViewer.setSkin(state.skinModal.previewUri, state.skinModal.model);
+      document.getElementById('skin-file-status').textContent = 'Skin applied!';
+      toast('Skin updated!', 'success');
+    } catch (e) {
+      if (timer) clearTimeout(timer);
+      toast(String(e), 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Apply Skin';
+    }
+  });
+
+  const doRefreshAccountSkin = async () => {
+    const aid = state.skinModal.accountId;
+    if (!aid) return;
+    try {
+      const res = await invoke('refresh_account_skin', { accountId: aid });
+      state.skinModal.pendingToken = null;
+      state.skinModal.previewUri = res?.data_uri || null;
+      if (res?.account) updateAccountInState(res.account);
+      if (res?.data_uri) state.accountSkinUris[aid] = res.data_uri;
+      else delete state.accountSkinUris[aid];
+      state.skinModal.model = res?.account?.skin_model === 'slim' ? 'slim' : 'classic';
+      setSegmented('#skin-model-seg', state.skinModal.model);
+      skinViewer.setSkin(state.skinModal.previewUri, state.skinModal.model);
+      document.getElementById('skin-file-status').textContent = state.skinModal.previewUri ? 'Synced live skin' : 'Default skin';
+      renderAccountChip();
+      renderAccountsView();
+      toast('Skin refreshed', 'success');
+    } catch (e) {
+      toast(String(e), 'error');
+    }
+  };
+  document.getElementById('skin-refresh-btn').addEventListener('click', doRefreshAccountSkin);
+  document.getElementById('skin-elyby-refresh-btn').addEventListener('click', doRefreshAccountSkin);
+  document.getElementById('skin-open-elyby-btn').addEventListener('click', () => {
+    invoke('open_url', { url: 'https://ely.by/skins' });
+  });
+
+  document.getElementById('skin-reset-btn').addEventListener('click', async () => {
+    const aid = state.skinModal.accountId;
+    if (!aid) return;
+    try {
+      const res = await invoke('reset_account_skin', { accountId: aid });
+      state.skinModal.pendingToken = null;
+      state.skinModal.previewUri = null;
+      state.skinModal.model = 'classic';
+      if (res?.account) updateAccountInState(res.account);
+      delete state.accountSkinUris[aid];
+      setSegmented('#skin-model-seg', 'classic');
+      skinViewer.setSkin(null, 'classic');
+      document.getElementById('skin-file-status').textContent = 'Default Steve';
+      renderAccountChip();
+      renderAccountsView();
+      toast('Skin reset to default', 'success');
+    } catch (e) {
+      toast(String(e), 'error');
+    }
+  });
   document.querySelectorAll('#acc-tabs button').forEach((b) => {
     b.addEventListener('click', () => switchModalTab('#acc-tabs', '#modal-add-account', b.dataset.tab));
   });
@@ -2687,8 +3282,7 @@ function wireEvents() {
       document.getElementById('acc-msa-uri').textContent = res.verification_uri;
       document.getElementById('acc-msa-code').textContent = res.user_code;
       document.getElementById('acc-msa-status').textContent = 'Waiting for browser confirmation...';
-      navigator.clipboard?.writeText(res.user_code).catch(() => {});
-      toast(`Code ${res.user_code} copied`, 'info');
+      copyTextToClipboard(res.user_code, `Code ${res.user_code} copied`);
       if (state.msaPollTimer) clearInterval(state.msaPollTimer);
       state.msaPollTimer = setInterval(async () => {
         try {
@@ -2809,7 +3403,7 @@ function wireEvents() {
     document.getElementById('console-output').innerHTML = '<div class="console-empty">Console cleared.</div>';
   });
   document.getElementById('console-copy-btn').addEventListener('click', () => {
-    navigator.clipboard?.writeText(state.logs.join('\n')).then(() => toast('Copied logs', 'success'));
+    copyTextToClipboard(state.logs.join('\n'), 'Copied logs');
   });
   document.getElementById('open-data-dir-btn').addEventListener('click', () => invoke('open_data_dir'));
   document.getElementById('rescan-java-btn').addEventListener('click', refreshJavaList);
@@ -2896,6 +3490,7 @@ async function bootstrap() {
   state.backgroundDataUri = payload.background_data_uri || null;
   state.sidebarMediaDataUri = payload.sidebar_media_data_uri || null;
   state.customIconUris = payload.custom_icon_uris || {};
+  state.accountSkinUris = payload.account_skin_uris || {};
   state.runningIds = new Set(payload.running_instance_ids || []);
   state.runningServerIds = new Set(payload.running_server_ids || []);
   state.tunnel = payload.tunnel_status || { running: false, local_port: 25565, provider: 'playit', public_address: null, claim_url: null };

@@ -6,6 +6,7 @@
 #include "modrinth.hpp"
 #include "platform.hpp"
 #include "servers.hpp"
+#include "skins.hpp"
 #include "storage.hpp"
 #include "tunnel.hpp"
 #include "ui_bundle.hpp"
@@ -42,6 +43,11 @@ namespace tarn {
 
 namespace fs = std::filesystem;
 
+static std::string path_to_utf8(const fs::path& p) {
+    auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
 struct AppContext {
     LauncherPaths paths;
     std::mutex data_mu;
@@ -51,13 +57,20 @@ struct AppContext {
     std::map<std::string, std::shared_ptr<plat::ManagedProcess>> running_instances;
     std::map<std::string, std::shared_ptr<plat::ManagedProcess>> running_servers;
 
+    std::mutex skin_stage_mu;
+    std::string staged_skin_token;
+    std::vector<uint8_t> staged_skin_bytes;
+
     PublicTunnel tunnel;
+    skins::LocalSkinServer local_skin_server;
     webview::webview* wv = nullptr;
     std::atomic<bool> shutting_down{false};
 
     void emit(const std::string& event_name, const json& payload) {
         if (shutting_down.load() || !wv) return;
-        std::string js = "window.__tarnDispatchEvent(" + json(event_name).dump() + "," + payload.dump() + ");";
+        std::string js = "window.__tarnDispatchEvent(" +
+            json(event_name).dump(-1, ' ', true, json::error_handler_t::replace) + "," +
+            payload.dump(-1, ' ', true, json::error_handler_t::replace) + ");";
         wv->dispatch([this, js]() {
             if (!shutting_down.load() && wv) wv->eval(js);
         });
@@ -120,6 +133,14 @@ struct AppContext {
                 }
             }
 
+            json account_skins = json::object();
+            for (const auto& acc : snap.accounts) {
+                if (acc.skin_file && !acc.skin_file->empty()) {
+                    std::string u = paths.skin_data_uri(*acc.skin_file);
+                    if (!u.empty()) account_skins[acc.id] = u;
+                }
+            }
+
             std::vector<std::string> r_insts, r_srvs;
             {
                 std::lock_guard<std::mutex> lk(proc_mu);
@@ -137,11 +158,12 @@ struct AppContext {
                 {"background_data_uri", bg_uri},
                 {"sidebar_media_data_uri", sb_uri},
                 {"custom_icon_uris", custom_icons},
+                {"account_skin_uris", account_skins},
                 {"running_instance_ids", r_insts},
                 {"running_server_ids", r_srvs},
                 {"tunnel_status", ts_j},
                 {"lan_ip", plat::detect_lan_ip()},
-                {"data_dir", paths.root.string()},
+                {"data_dir", path_to_utf8(paths.root)},
                 {"is_portable", paths.is_portable},
                 {"platform", plat::current_os_name()}
             };
@@ -256,6 +278,12 @@ struct AppContext {
         if (cmd == "open_data_dir") { plat::open_path(paths.root); return nullptr; }
         if (cmd == "open_mod_library_dir") { plat::open_path(paths.mod_library_dir); return nullptr; }
         if (cmd == "open_url") { plat::open_url(arg_str("url")); return nullptr; }
+        if (cmd == "copy_to_clipboard") {
+            if (!plat::copy_text_to_clipboard(arg_str("text"))) {
+                throw std::runtime_error("Failed writing text to system clipboard");
+            }
+            return true;
+        }
 
         if (cmd == "detect_java") {
             return java::detect_installations(&paths.runtimes_dir);
@@ -281,6 +309,7 @@ struct AppContext {
         }
         if (cmd == "login_elyby_account") {
             Account acc = accounts::login_elyby(arg_str("login"), arg_str("password"));
+            try { skins::refresh_account_skin(paths, acc, std::nullopt); } catch (...) {}
             std::lock_guard<std::mutex> lk(data_mu);
             data.accounts.push_back(acc);
             data.active_account_id = acc.id;
@@ -289,6 +318,7 @@ struct AppContext {
         }
         if (cmd == "login_authlib_account") {
             Account acc = accounts::login_authlib(arg_str("serverUrl"), arg_str("login"), arg_str("password"));
+            try { skins::refresh_account_skin(paths, acc, std::nullopt); } catch (...) {}
             std::lock_guard<std::mutex> lk(data_mu);
             data.accounts.push_back(acc);
             data.active_account_id = acc.id;
@@ -305,6 +335,7 @@ struct AppContext {
             if (!cid) { std::lock_guard<std::mutex> lk(data_mu); cid = data.settings.msa_client_id; }
             auto acc = accounts::poll_msa_device_code(cid.value_or(""), arg_str("deviceCode"));
             if (!acc) return nullptr;
+            try { skins::refresh_account_skin(paths, *acc, cid); } catch (...) {}
             std::lock_guard<std::mutex> lk(data_mu);
             data.accounts.push_back(*acc);
             data.active_account_id = acc->id;
@@ -320,16 +351,166 @@ struct AppContext {
         }
         if (cmd == "delete_account") {
             std::string aid = arg_str("accountId");
-            std::lock_guard<std::mutex> lk(data_mu);
-            data.accounts.erase(
-                std::remove_if(data.accounts.begin(), data.accounts.end(), [&](const Account& a) { return a.id == aid; }),
-                data.accounts.end()
-            );
-            if (data.active_account_id == aid) {
-                data.active_account_id = data.accounts.empty() ? std::nullopt : std::optional<std::string>(data.accounts[0].id);
+            std::optional<std::string> old_skin;
+            std::vector<Account> acc_snap;
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                for (const auto& a : data.accounts) {
+                    if (a.id == aid && a.skin_file) old_skin = a.skin_file;
+                }
+                data.accounts.erase(
+                    std::remove_if(data.accounts.begin(), data.accounts.end(), [&](const Account& a) { return a.id == aid; }),
+                    data.accounts.end()
+                );
+                if (data.active_account_id == aid) {
+                    data.active_account_id = data.accounts.empty() ? std::nullopt : std::optional<std::string>(data.accounts[0].id);
+                }
+                paths.save_state(data);
+                acc_snap = data.accounts;
             }
-            paths.save_state(data);
+            if (old_skin) {
+                std::error_code ec;
+                fs::remove(paths.skins_dir / *old_skin, ec);
+            }
+            local_skin_server.sync_accounts(paths, acc_snap);
             return nullptr;
+        }
+
+        // Skin Changer (all account types + offline/local skin injection)
+        if (cmd == "pick_skin_file") {
+            auto files = plat::pick_files_dialog("Choose Minecraft Skin PNG", "Minecraft Skin (PNG)", {"png"}, false);
+            if (files.empty()) return nullptr;
+            std::ifstream ifs(files[0], std::ios::binary);
+            if (!ifs) throw std::runtime_error("Failed reading selected PNG file.");
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            auto info = skins::validate_skin_png(bytes, false);
+            std::string b64 = plat::base64_encode(bytes.data(), bytes.size());
+            std::string tok = plat::uuid_v4();
+            {
+                std::lock_guard<std::mutex> lk(skin_stage_mu);
+                staged_skin_token = tok;
+                staged_skin_bytes = std::move(bytes);
+            }
+            return json{
+                {"token", tok},
+                {"filename", path_to_utf8(files[0].filename())},
+                {"width", info.width},
+                {"height", info.height},
+                {"data_uri", "data:image/png;base64," + b64}
+            };
+        }
+        if (cmd == "fetch_username_skin") {
+            auto fetched = skins::fetch_skin_by_username(arg_str("username"));
+            std::string b64 = plat::base64_encode(fetched.png_bytes.data(), fetched.png_bytes.size());
+            std::string tok = plat::uuid_v4();
+            {
+                std::lock_guard<std::mutex> lk(skin_stage_mu);
+                staged_skin_token = tok;
+                staged_skin_bytes = std::move(fetched.png_bytes);
+            }
+            return json{
+                {"token", tok},
+                {"username", fetched.username},
+                {"model", fetched.model},
+                {"url", fetched.url},
+                {"data_uri", "data:image/png;base64," + b64}
+            };
+        }
+        if (cmd == "refresh_account_skin") {
+            std::string aid = arg_str("accountId");
+            Account acc;
+            std::optional<std::string> msa_cid;
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                auto it = std::find_if(data.accounts.begin(), data.accounts.end(), [&](const Account& a) { return a.id == aid; });
+                if (it == data.accounts.end()) throw std::runtime_error("Account not found");
+                acc = *it;
+                msa_cid = data.settings.msa_client_id;
+            }
+            std::string uri = skins::refresh_account_skin(paths, acc, msa_cid);
+            std::vector<Account> acc_snap;
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                for (auto& a : data.accounts) {
+                    if (a.id == aid) { a = acc; break; }
+                }
+                paths.save_state(data);
+                acc_snap = data.accounts;
+            }
+            local_skin_server.sync_accounts(paths, acc_snap);
+            return json{{"account", acc}, {"data_uri", uri.empty() ? json(nullptr) : json(uri)}};
+        }
+        if (cmd == "apply_account_skin") {
+            std::string aid = arg_str("accountId");
+            std::string model = arg_str("model", "classic");
+            std::string pending_tok = arg_str("pendingToken");
+            std::string b64_png = arg_str("base64Png");
+
+            Account acc;
+            std::optional<std::string> msa_cid;
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                auto it = std::find_if(data.accounts.begin(), data.accounts.end(), [&](const Account& a) { return a.id == aid; });
+                if (it == data.accounts.end()) throw std::runtime_error("Account not found");
+                acc = *it;
+                msa_cid = data.settings.msa_client_id;
+            }
+
+            std::vector<uint8_t> png_bytes;
+            if (!pending_tok.empty()) {
+                std::lock_guard<std::mutex> lk(skin_stage_mu);
+                if (staged_skin_token == pending_tok && !staged_skin_bytes.empty()) {
+                    png_bytes = staged_skin_bytes;
+                }
+            }
+            if (png_bytes.empty() && !b64_png.empty()) {
+                std::string raw = plat::base64_decode(b64_png);
+                png_bytes.assign(raw.begin(), raw.end());
+            }
+            if (png_bytes.empty() && acc.skin_file && fs::exists(paths.skins_dir / *acc.skin_file)) {
+                std::ifstream ifs(paths.skins_dir / *acc.skin_file, std::ios::binary);
+                png_bytes.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            }
+            if (png_bytes.empty()) {
+                throw std::runtime_error("Choose a PNG skin file or fetch one from a username first.");
+            }
+
+            skins::apply_account_skin(paths, acc, png_bytes, model, msa_cid);
+            std::vector<Account> acc_snap;
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                for (auto& a : data.accounts) {
+                    if (a.id == aid) { a = acc; break; }
+                }
+                paths.save_state(data);
+                acc_snap = data.accounts;
+            }
+            local_skin_server.sync_accounts(paths, acc_snap);
+            return json{{"account", acc}, {"applied", true}};
+        }
+        if (cmd == "reset_account_skin") {
+            std::string aid = arg_str("accountId");
+            Account acc;
+            std::optional<std::string> msa_cid;
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                auto it = std::find_if(data.accounts.begin(), data.accounts.end(), [&](const Account& a) { return a.id == aid; });
+                if (it == data.accounts.end()) throw std::runtime_error("Account not found");
+                acc = *it;
+                msa_cid = data.settings.msa_client_id;
+            }
+            skins::reset_account_skin(paths, acc, msa_cid);
+            std::vector<Account> acc_snap;
+            {
+                std::lock_guard<std::mutex> lk(data_mu);
+                for (auto& a : data.accounts) {
+                    if (a.id == aid) { a = acc; break; }
+                }
+                paths.save_state(data);
+                acc_snap = data.accounts;
+            }
+            local_skin_server.sync_accounts(paths, acc_snap);
+            return json{{"account", acc}, {"data_uri", nullptr}};
         }
 
         // Launch & Stop
@@ -388,7 +569,24 @@ struct AppContext {
                 emit("game-exit", {{"instance_id", iid}, {"exit_code", code}, {"playtime_added_secs", secs}});
             };
 
-            auto proc = mc::launch_instance(paths, inst, acc, settings, cb);
+            mc::LocalSkinConfig local_skin;
+            if (acc.kind == "offline" && acc.skin_file && !acc.skin_file->empty() &&
+                fs::exists(paths.skins_dir / *acc.skin_file)) {
+                std::vector<Account> acc_snap;
+                {
+                    std::lock_guard<std::mutex> lk(data_mu);
+                    acc_snap = data.accounts;
+                }
+                local_skin_server.sync_accounts(paths, acc_snap);
+                local_skin.api_url = local_skin_server.ensure_started();
+                local_skin.prefetched_b64 = local_skin_server.prefetched_metadata_base64();
+                if (auto st = local_skin_server.signed_texture_for_account(acc)) {
+                    local_skin.textures_value = st->value_b64;
+                    local_skin.textures_signature = st->signature_b64;
+                }
+            }
+
+            auto proc = mc::launch_instance(paths, inst, acc, settings, cb, local_skin);
             uint32_t pid = proc->pid();
             {
                 std::lock_guard<std::mutex> lk(proc_mu);
@@ -533,6 +731,23 @@ struct AppContext {
         }
         if (cmd == "delete_server") {
             std::string sid = arg_str("serverId");
+            std::shared_ptr<plat::ManagedProcess> running;
+            {
+                std::lock_guard<std::mutex> lk(proc_mu);
+                auto it = running_servers.find(sid);
+                if (it != running_servers.end()) {
+                    running = it->second;
+                    running_servers.erase(it);
+                }
+            }
+            if (running && running->is_running()) {
+                if (!running->write_stdin("stop\n")) running->kill();
+                for (int i = 0; i < 25 && running->is_running(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+                if (running->is_running()) running->kill();
+                running.reset();
+            }
             {
                 std::lock_guard<std::mutex> lk(data_mu);
                 data.servers.erase(
@@ -554,20 +769,40 @@ struct AppContext {
         }
         if (cmd == "start_server") {
             std::string sid = arg_str("serverId");
+            std::vector<std::string> active_sids;
             {
                 std::lock_guard<std::mutex> lk(proc_mu);
                 if (running_servers.count(sid) && running_servers[sid]->is_running()) {
                     throw std::runtime_error("Server is already running");
                 }
+                for (const auto& [id, p] : running_servers) {
+                    if (p && p->is_running()) active_sids.push_back(id);
+                }
             }
             ServerProfile srv;
             LauncherSettings settings;
+            std::string conflicting_server_name;
             {
                 std::lock_guard<std::mutex> lk(data_mu);
                 auto it = std::find_if(data.servers.begin(), data.servers.end(), [&](const ServerProfile& s) { return s.id == sid; });
                 if (it == data.servers.end()) throw std::runtime_error("Server not found");
                 srv = *it;
                 settings = data.settings;
+                for (const auto& other_id : active_sids) {
+                    auto oit = std::find_if(data.servers.begin(), data.servers.end(), [&](const ServerProfile& s) { return s.id == other_id; });
+                    if (oit != data.servers.end() && oit->port == srv.port) {
+                        conflicting_server_name = oit->name;
+                        break;
+                    }
+                }
+            }
+            if (!conflicting_server_name.empty()) {
+                throw std::runtime_error("Port " + std::to_string(srv.port) + " is already in use by \"" +
+                                         conflicting_server_name + "\". Stop it first or change this server's port.");
+            }
+            if (!plat::is_tcp_port_available(srv.port)) {
+                throw std::runtime_error("Port " + std::to_string(srv.port) +
+                                         " is already in use by another server or application. Stop the other process or change this server's port.");
             }
             auto proc = servers::start_server(
                 paths, srv, settings,
@@ -820,11 +1055,15 @@ int main() {
                 tarn::json args = (arr.size() > 1 && arr[1].is_object()) ? arr[1] : tarn::json::object();
                 tarn::json result = ctx.handle_command(cmd, args);
                 if (!ctx.shutting_down.load()) {
-                    w.resolve(seq, 0, result.dump());
+                    w.resolve(seq, 0, result.dump(-1, ' ', true, tarn::json::error_handler_t::replace));
                 }
             } catch (const std::exception& ex) {
                 if (!ctx.shutting_down.load()) {
-                    w.resolve(seq, 1, tarn::json(ex.what()).dump());
+                    w.resolve(seq, 1, tarn::json(ex.what()).dump(-1, ' ', true, tarn::json::error_handler_t::replace));
+                }
+            } catch (...) {
+                if (!ctx.shutting_down.load()) {
+                    w.resolve(seq, 1, tarn::json("Unexpected internal error").dump(-1, ' ', true));
                 }
             }
         }).detach();
@@ -834,7 +1073,6 @@ int main() {
     w.run();
 
     ctx.shutting_down.store(true);
-    ctx.tunnel.stop();
     {
         std::vector<std::shared_ptr<tarn::plat::ManagedProcess>> srv_procs;
         {
@@ -842,6 +1080,8 @@ int main() {
             for (auto& [_, p] : ctx.running_servers) if (p && p->is_running()) srv_procs.push_back(p);
         }
         for (auto& p : srv_procs) p->write_stdin("stop\n");
+        ctx.tunnel.stop();
+        ctx.local_skin_server.stop();
         for (int i = 0; i < 25; ++i) {
             bool any_alive = false;
             for (auto& p : srv_procs) if (p->is_running()) any_alive = true;
@@ -849,6 +1089,10 @@ int main() {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
         for (auto& p : srv_procs) if (p->is_running()) p->kill();
+        {
+            std::lock_guard<std::mutex> lk(ctx.proc_mu);
+            ctx.running_servers.clear();
+        }
     }
 
 #ifdef _WIN32

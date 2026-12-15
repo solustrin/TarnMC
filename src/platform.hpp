@@ -36,11 +36,13 @@ bool http_download_file(
 );
 
 // Crypto & Encoding
+std::vector<uint8_t> sha1_bytes(const uint8_t* data, size_t len);
 std::string sha1_hex(const uint8_t* data, size_t len);
 std::string sha1_file_hex(const fs::path& path);
 std::string md5_hex(const uint8_t* data, size_t len);
 std::vector<uint8_t> md5_bytes(const uint8_t* data, size_t len);
 std::string base64_encode(const uint8_t* data, size_t len);
+std::string base64_decode(const std::string& b64);
 std::string url_encode(const std::string& s);
 std::string uuid_v4();
 std::string offline_uuid(const std::string& username);
@@ -52,6 +54,7 @@ fs::path current_executable_path();
 fs::path user_data_dir();
 std::string current_os_name();
 std::string detect_lan_ip();
+bool is_tcp_port_available(uint16_t port);
 void open_path(const fs::path& path);
 void open_url(const std::string& url);
 
@@ -63,7 +66,8 @@ std::vector<fs::path> pick_files_dialog(
     bool multi
 );
 
-// Clipboard Image (Freesm screenshot feature)
+// Clipboard (Text & Image)
+bool copy_text_to_clipboard(const std::string& text);
 bool copy_png_to_clipboard(const fs::path& png_path);
 
 // ZIP Extraction & Inspection (miniz)

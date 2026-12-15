@@ -2,10 +2,12 @@
 #include "accounts.hpp"
 #include "java.hpp"
 #include "loaders.hpp"
+#include "skin_agent_bundle.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -288,7 +290,8 @@ std::shared_ptr<plat::ManagedProcess> launch_instance(
     const Instance& instance,
     const Account& account,
     const LauncherSettings& settings,
-    const LaunchCallbacks& cb
+    const LaunchCallbacks& cb,
+    const LocalSkinConfig& local_skin
 ) {
     auto prog = [&](const std::string& stage, const std::string& msg, float pct) {
         if (cb.on_progress) cb.on_progress(stage, msg, pct);
@@ -449,8 +452,10 @@ std::shared_ptr<plat::ManagedProcess> launch_instance(
         }
     }
 
-    // 9. Authlib-injector for Ely.by / Custom Authlib
+    // 9. Authlib-injector for Ely.by / Custom Authlib / Local Offline Skin
     std::string authlib_arg;
+    std::string authlib_prefetched;
+    std::string skin_agent_arg;
     if (account.kind == "elyby" || account.kind == "authlib") {
         prog("auth", "Preparing authlib-injector...", 91.0f);
         fs::path agent_jar = accounts::ensure_authlib_injector(paths);
@@ -458,6 +463,35 @@ std::shared_ptr<plat::ManagedProcess> launch_instance(
             ? "https://authserver.ely.by/api/authlib-injector"
             : account.auth_server_url.value_or("https://authserver.ely.by/api/authlib-injector");
         authlib_arg = "-javaagent:" + agent_jar.string() + "=" + srv;
+    } else if (account.kind == "offline" && !local_skin.api_url.empty()) {
+        prog("auth", "Preparing local skin injector...", 91.0f);
+        fs::path agent_jar = accounts::ensure_authlib_injector(paths);
+        authlib_arg = "-javaagent:" + agent_jar.string() + "=" + local_skin.api_url;
+        authlib_prefetched = local_skin.prefetched_b64;
+
+        // Extract embedded TarnSkinAgent so offline skins also render on online-mode=false multiplayer servers
+        if (!local_skin.textures_value.empty()) {
+            fs::path tarn_agent = paths.authlib_dir / "tarn-skin-agent.jar";
+            std::error_code ec;
+            bool need_write = !fs::exists(tarn_agent, ec) || fs::file_size(tarn_agent, ec) != tarn::kSkinAgentJarSize;
+            if (!need_write) {
+                std::ifstream ifs(tarn_agent, std::ios::binary);
+                std::vector<unsigned char> existing(tarn::kSkinAgentJarSize);
+                if (!ifs || !ifs.read(reinterpret_cast<char*>(existing.data()), (std::streamsize)tarn::kSkinAgentJarSize) ||
+                    std::memcmp(existing.data(), tarn::kSkinAgentJarBytes, tarn::kSkinAgentJarSize) != 0) {
+                    need_write = true;
+                }
+            }
+            if (need_write) {
+                std::ofstream ofs(tarn_agent, std::ios::binary | std::ios::trunc);
+                if (ofs) {
+                    ofs.write(reinterpret_cast<const char*>(tarn::kSkinAgentJarBytes), (std::streamsize)tarn::kSkinAgentJarSize);
+                }
+            }
+            if (fs::exists(tarn_agent, ec)) {
+                skin_agent_arg = "-javaagent:" + tarn_agent.string();
+            }
+        }
     }
 
     // 10. Assemble JVM & Game arguments
@@ -499,7 +533,7 @@ std::shared_ptr<plat::ManagedProcess> launch_instance(
         {"version_type", vanilla.value("type", "release")},
         {"natives_directory", natives_dir.string()},
         {"launcher_name", "Tarn"},
-        {"launcher_version", "2.1.0"},
+        {"launcher_version", "2.2.0"},
         {"classpath", cp_str},
         {"classpath_separator", cp_sep},
         {"library_directory", paths.libraries_dir.string()},
@@ -520,7 +554,21 @@ std::shared_ptr<plat::ManagedProcess> launch_instance(
 
     if (!authlib_arg.empty()) {
         args.push_back(authlib_arg);
-        if (settings.hide_authlib_server_name) args.push_back("-Dauthlibinjector.noShowServerName");
+        if (!authlib_prefetched.empty()) {
+            args.push_back("-Dauthlibinjector.yggdrasil.prefetched=" + authlib_prefetched);
+        }
+        if (settings.hide_authlib_server_name || account.kind == "offline") {
+            args.push_back("-Dauthlibinjector.noShowServerName");
+        }
+    }
+    if (!skin_agent_arg.empty()) {
+        args.push_back(skin_agent_arg);
+        args.push_back("-Dtarn.skin.uuid=" + clean_uuid);
+        args.push_back("-Dtarn.skin.name=" + account.username);
+        args.push_back("-Dtarn.skin.value=" + local_skin.textures_value);
+        if (!local_skin.textures_signature.empty()) {
+            args.push_back("-Dtarn.skin.signature=" + local_skin.textures_signature);
+        }
     }
 
     std::vector<std::string> prof_jvm;
