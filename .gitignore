@@ -1,5 +1,7 @@
-/target
+/build
 /tarn_data
+/src/ui_bundle.hpp
+/third_party/webview2
 *.log
 .DS_Store
 Thumbs.db

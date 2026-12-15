@@ -37,18 +37,6 @@
           <span class="account-chip-name" id="tb-acc-name">Sign in</span>
           <span class="account-chip-kind" id="tb-acc-type"></span>
         </button>
-
-        <div class="window-controls">
-          <button class="win-btn" id="win-min" title="Minimize" aria-label="Minimize">
-            <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
-          </button>
-          <button class="win-btn" id="win-max" title="Maximize" aria-label="Maximize">
-            <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-          </button>
-          <button class="win-btn win-close" id="win-close" title="Close" aria-label="Close">
-            <svg viewBox="0 0 12 12"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.3"/></svg>
-          </button>
-        </div>
       </div>
     </header>
 
@@ -204,12 +192,12 @@
             </div>
           </section>
 
-          <!-- VIEW: SERVERS & PLAYIT.GG PUBLIC TUNNEL -->
+          <!-- VIEW: SERVERS & BUILT-IN PUBLIC ADDRESS TUNNEL -->
           <section class="view" id="view-servers">
             <div class="view-top-row">
               <div>
                 <h2>Server Hosting</h2>
-                <p class="sub">Host Paper, Fabric, or Purpur servers portably and publish them globally with playit.gg (no port forwarding)</p>
+                <p class="sub">Host Paper, Fabric, or Purpur servers portably and share a Public Address with zero login or port forwarding</p>
               </div>
               <button class="btn btn-primary" id="new-server-btn">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -217,38 +205,32 @@
               </button>
             </div>
 
-            <!-- Public Tunnel Bar (playit.gg) -->
+            <!-- Built-in Native Public Address Bar (bore.pub TCP tunnel) -->
             <div class="panel playit-panel">
               <div class="playit-top">
                 <div>
                   <div class="playit-title-row">
-                    <h3>Public Tunnel · playit.gg</h3>
-                    <span class="tag" id="playit-status-tag">Offline</span>
+                    <h3>Public Address</h3>
+                    <span class="tag" id="tunnel-status-tag">Offline</span>
                   </div>
-                  <p class="sub" id="playit-desc">Lets friends join over the internet without router port forwarding. Agent &amp; secret are stored portably in tarn_data/tools.</p>
+                  <p class="sub">Built directly into Tarn (via bore.pub) — 1 click gives a public IP friends can join anywhere with no account or router setup.</p>
                 </div>
                 <div class="btn-row">
-                  <button class="btn btn-secondary btn-sm hidden" id="playit-open-claim-btn">Open Claim Link</button>
-                  <button class="btn btn-secondary btn-sm hidden" id="playit-copy-claim-btn">Copy Claim URL</button>
-                  <button class="btn btn-secondary btn-sm hidden" id="playit-copy-addr-btn">Copy Public IP</button>
-                  <button class="btn btn-primary btn-sm" id="playit-toggle-btn">Start Tunnel</button>
+                  <input type="text" id="tunnel-relay-input" value="bore.pub" style="width:130px;height:30px" title="Relay host (default bore.pub)" />
+                  <button class="btn btn-secondary btn-sm hidden" id="tunnel-copy-addr-btn">Copy Public IP</button>
+                  <button class="btn btn-primary btn-sm" id="tunnel-toggle-btn">Get Public Address</button>
                 </div>
               </div>
 
-              <div class="playit-callout hidden" id="playit-claim-box">
-                <span class="sub">First-time setup: open this link in your browser to link playit.gg and add a Minecraft Java tunnel (port 25565):</span>
-                <code class="mono-callout" id="playit-claim-text"></code>
-              </div>
-
-              <div class="playit-callout success-callout hidden" id="playit-addr-box">
-                <span class="sub">Public join address for friends:</span>
-                <code class="mono-callout" id="playit-addr-text"></code>
+              <div class="playit-callout success-callout hidden" id="tunnel-addr-box">
+                <span class="sub">Public join address for friends (paste directly into Minecraft Multiplayer):</span>
+                <code class="mono-callout" id="tunnel-addr-text"></code>
               </div>
 
               <details class="playit-logs-details">
-                <summary class="sub">Tunnel output log</summary>
-                <div class="mini-console" id="playit-log-box">
-                  <div class="sub">Start the tunnel to view playit.gg status output.</div>
+                <summary class="sub">Tunnel log</summary>
+                <div class="mini-console" id="tunnel-log-box">
+                  <div class="sub">Click "Get Public Address" to open a public TCP tunnel for your selected server.</div>
                 </div>
               </details>
             </div>

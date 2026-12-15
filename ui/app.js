@@ -1,10 +1,23 @@
 /* ==========================================================================
-   Tarn Frontend — 5 UI Styles, Shared Mod Library, Auto-Deps & Playit Servers
+   Tarn Frontend — Native C++20 WebView Bridge
    ========================================================================== */
 
-const { invoke } = window.__TAURI__.core;
-const { listen } = window.__TAURI__.event;
-const { getCurrentWindow } = window.__TAURI__.window;
+const __tarnListeners = {};
+window.__tarnDispatchEvent = function (name, payload) {
+  const list = __tarnListeners[name] || [];
+  for (const fn of list) {
+    try { fn({ payload }); } catch (err) { console.error(err); }
+  }
+};
+
+async function invoke(cmd, args = {}) {
+  return window.tarn_invoke(cmd, args || {});
+}
+
+async function listen(name, cb) {
+  if (!__tarnListeners[name]) __tarnListeners[name] = [];
+  __tarnListeners[name].push(cb);
+}
 
 const BUILTIN_FONTS = [
   'Inter',
@@ -62,8 +75,8 @@ const state = {
   mrOffset: 0,
   mrLoading: false,
   mrInitialized: false,
-  // Server & Playit state
-  playit: { running: false, claim_url: null, public_address: null },
+  // Server & Public Address Tunnel state
+  tunnel: { running: false, local_port: 25565, public_address: null },
   lanIp: '127.0.0.1',
   serverLogs: {},
   srvModTab: 'installed',
@@ -1110,39 +1123,25 @@ async function handleModrinthInstall(btn) {
   }
 }
 
-/* ---------- Server Hosting & playit.gg ---------- */
+/* ---------- Server Hosting & Built-in Public Address Tunnel ---------- */
 let selectedServerSoftware = 'paper';
 
-function renderPlayitUI() {
-  const p = state.playit;
-  const tag = document.getElementById('playit-status-tag');
-  const btn = document.getElementById('playit-toggle-btn');
-  const claimBox = document.getElementById('playit-claim-box');
-  const openClaimBtn = document.getElementById('playit-open-claim-btn');
-  const claimBtn = document.getElementById('playit-copy-claim-btn');
-  const addrBox = document.getElementById('playit-addr-box');
-  const addrBtn = document.getElementById('playit-copy-addr-btn');
+function renderTunnelUI() {
+  const t = state.tunnel;
+  const tag = document.getElementById('tunnel-status-tag');
+  const btn = document.getElementById('tunnel-toggle-btn');
+  const addrBox = document.getElementById('tunnel-addr-box');
+  const addrBtn = document.getElementById('tunnel-copy-addr-btn');
 
-  tag.textContent = p.running ? 'Online' : 'Offline';
-  tag.classList.toggle('live', p.running);
-  btn.textContent = p.running ? 'Stop Tunnel' : 'Start Tunnel';
-  btn.className = p.running ? 'btn btn-danger btn-sm' : 'btn btn-primary btn-sm';
+  tag.textContent = t.running ? (t.public_address ? 'Live' : 'Connecting...') : 'Offline';
+  tag.classList.toggle('live', t.running);
+  btn.textContent = t.running ? 'Stop Public Address' : 'Get Public Address';
+  btn.className = t.running ? 'btn btn-danger btn-sm' : 'btn btn-primary btn-sm';
 
-  if (p.claim_url) {
-    claimBox.classList.remove('hidden');
-    openClaimBtn.classList.remove('hidden');
-    claimBtn.classList.remove('hidden');
-    document.getElementById('playit-claim-text').textContent = p.claim_url;
-  } else {
-    claimBox.classList.add('hidden');
-    openClaimBtn.classList.add('hidden');
-    claimBtn.classList.add('hidden');
-  }
-
-  if (p.public_address) {
+  if (t.public_address) {
     addrBox.classList.remove('hidden');
     addrBtn.classList.remove('hidden');
-    document.getElementById('playit-addr-text').textContent = p.public_address;
+    document.getElementById('tunnel-addr-text').textContent = t.public_address;
   } else {
     addrBox.classList.add('hidden');
     addrBtn.classList.add('hidden');
@@ -1150,8 +1149,8 @@ function renderPlayitUI() {
   renderSelectedServerIps();
 }
 
-function appendPlayitLog(line) {
-  const box = document.getElementById('playit-log-box');
+function appendTunnelLog(line) {
+  const box = document.getElementById('tunnel-log-box');
   if (box.firstElementChild?.classList.contains('sub')) box.innerHTML = '';
   const div = document.createElement('div');
   div.className = 'log-line';
@@ -1161,7 +1160,7 @@ function appendPlayitLog(line) {
 }
 
 function renderServersView() {
-  renderPlayitUI();
+  renderTunnelUI();
   const grid = document.getElementById('servers-grid');
   const servers = state.data.servers || [];
 
@@ -1172,7 +1171,7 @@ function renderServersView() {
   if (!servers.length) {
     grid.innerHTML = `<div class="empty-state">
       <strong>No servers configured</strong>
-      <p class="sub">Click "New Server" to spin up a portable Paper, Fabric, or Purpur server, then start playit.gg to invite friends anywhere.</p>
+      <p class="sub">Click "New Server" to spin up a portable Paper, Fabric, or Purpur server, then click "Get Public Address" to invite friends anywhere.</p>
       <button class="btn btn-primary btn-sm" onclick="openCreateServerModal()">New Server</button>
     </div>`;
     return;
@@ -1199,7 +1198,7 @@ function renderServersView() {
             </div>
           </div>
         </div>
-        <div class="mod-filename">IP: ${escapeHtml(state.playit.public_address || `${state.lanIp}:${s.port}`)} (local: localhost:${s.port})</div>
+        <div class="mod-filename">IP: ${escapeHtml(state.tunnel.public_address || `${state.lanIp}:${s.port}`)} (local: localhost:${s.port})</div>
         <div class="mr-foot">
           <span class="sub">${s.memory_mb} MB RAM</span>
           <div class="btn-row">
@@ -1276,7 +1275,7 @@ function renderSelectedServerIps() {
   strip.classList.remove('hidden');
   const localAddr = `localhost:${srv.port}`;
   const lanAddr = `${state.lanIp}:${srv.port}`;
-  const pubAddr = state.playit.public_address;
+  const pubAddr = state.tunnel.public_address;
 
   strip.innerHTML = `
     <button class="ip-chip" data-copy-ip="${escapeHtml(localAddr)}" title="Click to copy local IP">
@@ -1287,10 +1286,10 @@ function renderSelectedServerIps() {
     </button>
     ${
       pubAddr
-        ? `<button class="ip-chip public" data-copy-ip="${escapeHtml(pubAddr)}" title="Click to copy public playit.gg address">
+        ? `<button class="ip-chip public" data-copy-ip="${escapeHtml(pubAddr)}" title="Click to copy public address">
             <span>Public</span> ${escapeHtml(pubAddr)}
           </button>`
-        : `<span class="ip-chip"><span>Public</span> Start playit.gg tunnel above</span>`
+        : `<span class="ip-chip"><span>Public</span> Click "Get Public Address" above</span>`
     }
   `;
   strip.querySelectorAll('[data-copy-ip]').forEach((b) => {
@@ -1494,11 +1493,6 @@ function switchModalTab(tabsSel, modalSel, tabKey) {
 
 /* ---------- Events ---------- */
 function wireEvents() {
-  const win = getCurrentWindow();
-  document.getElementById('win-min').addEventListener('click', () => win.minimize());
-  document.getElementById('win-max').addEventListener('click', () => win.toggleMaximize());
-  document.getElementById('win-close').addEventListener('click', () => win.close());
-
   document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   document.getElementById('titlebar-account-btn').addEventListener('click', () => switchView('accounts'));
 
@@ -1714,35 +1708,27 @@ function wireEvents() {
     }
   });
 
-  document.getElementById('playit-toggle-btn').addEventListener('click', async () => {
+  document.getElementById('tunnel-toggle-btn').addEventListener('click', async () => {
     try {
-      if (state.playit.running) {
-        await invoke('stop_playit');
+      if (state.tunnel.running) {
+        await invoke('stop_tunnel');
       } else {
-        toast('Starting playit.gg tunnel...');
-        await invoke('start_playit');
-        state.playit.running = true;
-        renderPlayitUI();
+        const srv = (state.data.servers || []).find((s) => s.id === state.selectedServerId);
+        const port = srv ? srv.port : 25565;
+        const relayHost = document.getElementById('tunnel-relay-input').value.trim() || 'bore.pub';
+        toast(`Opening public address on ${relayHost} for port ${port}...`);
+        await invoke('start_tunnel', { localPort: port, relayHost });
+        state.tunnel.running = true;
+        renderTunnelUI();
       }
     } catch (e) {
       toast(String(e), 'error');
     }
   });
-  document.getElementById('playit-open-claim-btn').addEventListener('click', async () => {
-    if (state.playit.claim_url) {
-      await invoke('open_url', { url: state.playit.claim_url });
-    }
-  });
-  document.getElementById('playit-copy-claim-btn').addEventListener('click', () => {
-    if (state.playit.claim_url) {
-      navigator.clipboard?.writeText(state.playit.claim_url);
-      toast('Copied playit.gg claim URL — paste in your browser!', 'success');
-    }
-  });
-  document.getElementById('playit-copy-addr-btn').addEventListener('click', () => {
-    if (state.playit.public_address) {
-      navigator.clipboard?.writeText(state.playit.public_address);
-      toast(`Copied ${state.playit.public_address}`, 'success');
+  document.getElementById('tunnel-copy-addr-btn').addEventListener('click', () => {
+    if (state.tunnel.public_address) {
+      navigator.clipboard?.writeText(state.tunnel.public_address);
+      toast(`Copied ${state.tunnel.public_address}`, 'success');
     }
   });
 
@@ -2039,17 +2025,14 @@ async function wireBackendEvents() {
     renderServersView();
   });
 
-  await listen('playit-event', (ev) => {
-    const p = ev.payload;
-    state.playit.running = p.running;
-    if (p.claim_url) state.playit.claim_url = p.claim_url;
-    if (p.public_address) state.playit.public_address = p.public_address;
-    if (!p.running) {
-      state.playit.claim_url = null;
-      state.playit.public_address = null;
-    }
-    if (p.line) appendPlayitLog(p.line);
-    renderPlayitUI();
+  await listen('tunnel-event', (ev) => {
+    const t = ev.payload;
+    state.tunnel.running = t.running;
+    state.tunnel.local_port = t.local_port || 25565;
+    state.tunnel.public_address = t.public_address || null;
+    if (t.line) appendTunnelLog(t.line);
+    renderTunnelUI();
+    renderServersView();
   });
 }
 
@@ -2062,7 +2045,7 @@ async function bootstrap() {
   state.sidebarMediaDataUri = payload.sidebar_media_data_uri || null;
   state.runningIds = new Set(payload.running_instance_ids || []);
   state.runningServerIds = new Set(payload.running_server_ids || []);
-  state.playit = payload.playit_status || { running: false, claim_url: null, public_address: null };
+  state.tunnel = payload.tunnel_status || { running: false, local_port: 25565, public_address: null };
   state.lanIp = payload.lan_ip || '127.0.0.1';
 
   document.getElementById('portable-badge').textContent = payload.is_portable ? 'Portable' : 'Standard';
@@ -2073,7 +2056,7 @@ async function bootstrap() {
   renderAccountChip();
   renderAccountsView();
   renderInstances();
-  renderPlayitUI();
+  renderTunnelUI();
 }
 
 window.openModal = openModal;
