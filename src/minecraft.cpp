@@ -499,7 +499,7 @@ std::shared_ptr<plat::ManagedProcess> launch_instance(
         {"version_type", vanilla.value("type", "release")},
         {"natives_directory", natives_dir.string()},
         {"launcher_name", "Tarn"},
-        {"launcher_version", "1.2.0"},
+        {"launcher_version", "2.1.0"},
         {"classpath", cp_str},
         {"classpath_separator", cp_sep},
         {"library_directory", paths.libraries_dir.string()},

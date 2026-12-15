@@ -166,7 +166,7 @@ static HttpResponse winhttp_exec(
         return res;
     }
 
-    HINTERNET hSession = WinHttpOpen(L"TarnLauncher/1.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET hSession = WinHttpOpen(L"TarnLauncher/2.1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSession) {
         res.error = "WinHttpOpen failed";
@@ -359,7 +359,7 @@ static HttpResponse curl_exec(
     ctx.on_progress = &on_progress;
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "TarnLauncher/1.2.0");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "TarnLauncher/2.1.0");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);

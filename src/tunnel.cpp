@@ -164,12 +164,15 @@ bool ensure_playit_binary(
     fs::path tools_dir = (data_dir.empty() ? (plat::user_data_dir() / "Tarn") : data_dir) / "tools";
     fs::create_directories(tools_dir, ec);
 
-#ifdef _WIN32
-    bin_out = tools_dir / "playit.exe";
-    const std::string dl_url = "https://github.com/playit-cloud/playit-agent/releases/latest/download/playit-windows-x86_64-signed.exe";
-#elif defined(__APPLE__)
-    bin_out = fs::path("playit");
-    // On macOS, check PATH first
+#if defined(__APPLE__)
+    (void)tools_dir;
+    (void)log_cb;
+    for (const char* cand : {"/opt/homebrew/bin/playit", "/usr/local/bin/playit"}) {
+        if (fs::exists(cand, ec)) {
+            bin_out = fs::path(cand);
+            return true;
+        }
+    }
     auto chk = plat::run_process_capture("which", {"playit"});
     if (chk.exit_code == 0 && !trim_copy(chk.stdout_str).empty()) {
         bin_out = trim_copy(chk.stdout_str);
@@ -177,6 +180,10 @@ bool ensure_playit_binary(
     }
     error_out = "Install playit on macOS via `brew install playit` or from https://playit.gg/download";
     return false;
+#else
+#ifdef _WIN32
+    bin_out = tools_dir / "playit.exe";
+    const std::string dl_url = "https://github.com/playit-cloud/playit-agent/releases/latest/download/playit-windows-x86_64-signed.exe";
 #else
     bin_out = tools_dir / "playit";
 #if defined(__aarch64__) || defined(_M_ARM64)
@@ -209,6 +216,7 @@ bool ensure_playit_binary(
     ::chmod(bin_out.c_str(), 0755);
 #endif
     return true;
+#endif
 }
 
 std::string resolve_pinggy_dest(const std::string& raw_target) {
