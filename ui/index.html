@@ -100,6 +100,7 @@
 
               <div class="tab-strip" id="loader-filter-chips">
                 <button class="tab-pill active" data-loader="all">All</button>
+                <button class="tab-pill" data-loader="vanilla">Vanilla</button>
                 <button class="tab-pill" data-loader="fabric">Fabric</button>
                 <button class="tab-pill" data-loader="neoforge">NeoForge</button>
                 <button class="tab-pill" data-loader="forge">Forge</button>
@@ -135,6 +136,13 @@
               <div class="search-field grow">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" width="15" height="15"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input type="text" id="shared-mod-search" placeholder="Search your shared mods..." />
+              </div>
+              <div class="tab-strip" id="shared-mod-loader-chips">
+                <button class="tab-pill active" data-mloader="all">All</button>
+                <button class="tab-pill" data-mloader="fabric">Fabric</button>
+                <button class="tab-pill" data-mloader="neoforge">NeoForge</button>
+                <button class="tab-pill" data-mloader="forge">Forge</button>
+                <button class="tab-pill" data-mloader="quilt">Quilt</button>
               </div>
               <div class="target-select-wrap">
                 <span class="sub">Customize for</span>
@@ -197,7 +205,7 @@
             <div class="view-top-row">
               <div>
                 <h2>Server Hosting</h2>
-                <p class="sub">Host Paper, Fabric, or Purpur servers portably and share a Public Address with zero login or port forwarding</p>
+                <p class="sub">Host Vanilla, Paper, Fabric, NeoForge, or Purpur servers portably — play locally on LAN or share a Public Address</p>
               </div>
               <button class="btn btn-primary" id="new-server-btn">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -205,7 +213,7 @@
               </button>
             </div>
 
-            <!-- Built-in Native Public Address Bar (bore.pub TCP tunnel) -->
+            <!-- Built-in Public Address Bar (Playit.gg Static IP, Pinggy Instant Free, or Custom Bore Relay) -->
             <div class="panel playit-panel">
               <div class="playit-top">
                 <div>
@@ -213,29 +221,47 @@
                     <h3>Public Address</h3>
                     <span class="tag" id="tunnel-status-tag">Offline</span>
                   </div>
-                  <p class="sub">Built directly into Tarn (via bore.pub) — 1 click gives a public IP friends can join anywhere with no account or router setup.</p>
+                  <p class="sub" id="tunnel-provider-desc">Use <strong>Playit.gg</strong> for a free permanent IP that never changes, or <strong>Pinggy</strong> for instant zero-account hosting (60m).</p>
                 </div>
-                <div class="btn-row">
-                  <input type="text" id="tunnel-relay-input" value="bore.pub" style="width:130px;height:30px" title="Relay host (default bore.pub)" />
-                  <button class="btn btn-secondary btn-sm hidden" id="tunnel-copy-addr-btn">Copy Public IP</button>
+                <div class="playit-controls">
+                  <select id="tunnel-provider-select" class="compact-select" title="Public tunnel provider">
+                    <option value="playit" selected>Playit.gg (Static IP)</option>
+                    <option value="pinggy">Pinggy (Instant Free)</option>
+                    <option value="bore">Bore Relay (Custom)</option>
+                  </select>
+                  <input type="text" id="tunnel-relay-input" value="" placeholder="Saved static IP (optional)" style="width:185px" title="Optional saved Playit static IP (e.g. myserver.gl.joinmc.link)" />
+                  <button class="btn btn-secondary btn-sm hidden" id="tunnel-dashboard-btn">Playit Dashboard</button>
                   <button class="btn btn-primary btn-sm" id="tunnel-toggle-btn">Get Public Address</button>
                 </div>
               </div>
 
+              <div class="playit-callout hidden" id="tunnel-claim-box">
+                <div class="playit-top">
+                  <div>
+                    <strong>One-time Playit.gg Setup (Free Permanent Static IP)</strong>
+                    <p class="sub">1. Click "Open Claim Link" and sign in free on playit.gg &nbsp;·&nbsp; 2. Add a Minecraft Java tunnel for port 25565 — your IP will never change!</p>
+                  </div>
+                  <button class="btn btn-primary btn-sm" id="tunnel-claim-btn">Open Claim Link</button>
+                </div>
+              </div>
+
               <div class="playit-callout success-callout hidden" id="tunnel-addr-box">
-                <span class="sub">Public join address for friends (paste directly into Minecraft Multiplayer):</span>
-                <code class="mono-callout" id="tunnel-addr-text"></code>
+                <div class="playit-callout-addr-wrap">
+                  <span class="sub">Public Join Address:</span>
+                  <code class="mono-callout" id="tunnel-addr-text"></code>
+                </div>
+                <button class="btn btn-secondary btn-xs hidden" id="tunnel-copy-addr-btn">Copy Public IP</button>
               </div>
 
               <details class="playit-logs-details">
                 <summary class="sub">Tunnel log</summary>
                 <div class="mini-console" id="tunnel-log-box">
-                  <div class="sub">Click "Get Public Address" to open a public TCP tunnel for your selected server.</div>
+                  <div class="sub">Click "Start Public" on a server or "Get Public Address" above to expose your server online.</div>
                 </div>
               </details>
             </div>
 
-            <!-- Servers Grid + Live Server Console & Fabric Server Mods -->
+            <!-- Servers Grid + Live Server Console & Server Mods/Plugins -->
             <div class="servers-layout">
               <div class="servers-list" id="servers-grid"></div>
 
@@ -248,21 +274,25 @@
                     </div>
                   </div>
                   <div class="server-ip-strip hidden" id="srv-ip-strip"></div>
+                  <div class="online-players-strip hidden" id="srv-online-players"></div>
                   <div class="server-console-box" id="srv-console-output">
                     <div class="console-empty">Select and start a server to view logs and run commands (op, gamemode, stop...).</div>
                   </div>
                   <div class="input-with-btn">
-                    <input type="text" id="srv-cmd-input" placeholder="Send server command (e.g. op Steve, say hello, stop)..." />
+                    <div class="cmd-input-wrap">
+                      <div class="cmd-autocomplete hidden" id="srv-cmd-autocomplete"></div>
+                      <input type="text" id="srv-cmd-input" autocomplete="off" placeholder="Send server command (Tab to autocomplete commands & player names)..." />
+                    </div>
                     <button class="btn btn-secondary btn-sm" id="srv-cmd-send-btn">Send</button>
                   </div>
                 </div>
 
-                <!-- Fabric Server Mods Section (shown when a Fabric server is selected) -->
-                <div class="panel hidden" id="fabric-server-mods-panel">
+                <!-- Server Mods / Plugins Section (isolated per server, with built-in Modrinth Discover) -->
+                <div class="panel srv-addons-panel hidden" id="fabric-server-mods-panel">
                   <div class="panel-head">
                     <div>
-                      <h3>Fabric Server Mods</h3>
-                      <p class="sub">Share mods from your library, load local .jar files, or sync from a client instance</p>
+                      <h3 id="srv-addons-title">Server Mods &amp; Plugins</h3>
+                      <p class="sub" id="srv-addons-sub">Separate from your client mods — browse server-compatible Modrinth mods/plugins or load local .jar files directly into this server.</p>
                     </div>
                     <button class="btn btn-primary btn-xs" id="srv-import-local-btn">+ Load Local .jar</button>
                   </div>
@@ -270,19 +300,36 @@
                   <div class="view-bar">
                     <div class="tab-strip" id="srv-mods-tabs">
                       <button class="tab-pill active" data-srvtab="installed">Installed</button>
-                      <button class="tab-pill" data-srvtab="library">Add from Library</button>
-                    </div>
-                    <div class="sync-row">
-                      <select id="srv-sync-instance-select" class="compact-select"></select>
-                      <button class="btn btn-secondary btn-xs" id="srv-sync-btn">Sync Mods</button>
+                      <button class="tab-pill" data-srvtab="discover">Discover on Modrinth</button>
                     </div>
                   </div>
 
                   <div id="srv-mods-installed-pane">
                     <div class="item-list" id="srv-mods-list"></div>
                   </div>
-                  <div id="srv-mods-library-pane" class="hidden">
-                    <div class="item-list" id="srv-mods-library-list"></div>
+
+                  <div id="srv-mods-discover-pane" class="hidden">
+                    <div class="view-bar" style="margin-bottom: 6px;">
+                      <div class="search-field grow">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" width="14" height="14"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                        <input type="text" id="srv-modrinth-query" placeholder="Search server mods / plugins on Modrinth..." />
+                      </div>
+                      <select id="srv-modrinth-sort" class="compact-select" style="height:32px">
+                        <option value="downloads" selected>Downloads</option>
+                        <option value="relevance">Relevance</option>
+                        <option value="updated">Updated</option>
+                        <option value="newest">Newest</option>
+                      </select>
+                      <button class="btn btn-primary btn-xs" id="srv-modrinth-search-btn">Search</button>
+                    </div>
+                    <p class="sub" id="srv-modrinth-count" style="margin-bottom: 6px;">Scroll down to load more server mods/plugins</p>
+                    <div id="srv-modrinth-scroll" style="max-height: 360px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px;">
+                      <div class="item-list" id="srv-modrinth-results" style="max-height: none; overflow: visible;"></div>
+                      <div class="discover-footer" style="padding: 6px 0;">
+                        <div id="srv-discover-sentinel" class="scroll-sentinel" style="height: 1px;"></div>
+                        <span class="sub hidden" id="srv-modrinth-loading-more">Loading more...</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -608,7 +655,7 @@
     </div>
   </div>
 
-  <!-- MODAL: CREATE INSTANCE (Modded Only — No Vanilla) -->
+  <!-- MODAL: CREATE INSTANCE (Vanilla + Modded Loaders) -->
   <div class="modal-backdrop hidden" id="modal-create-instance">
     <div class="modal">
       <div class="modal-header">
@@ -632,8 +679,9 @@
         </div>
 
         <div class="field-row">
-          <label>Mod Loader</label>
+          <label>Loader / Edition</label>
           <div class="segmented" id="ci-loader-seg">
+            <button data-val="vanilla">Vanilla</button>
             <button data-val="fabric" class="active">Fabric</button>
             <button data-val="neoforge">NeoForge</button>
             <button data-val="forge">Forge</button>
@@ -646,15 +694,16 @@
           <select id="ci-loader-version"></select>
         </div>
 
-        <div class="two-col">
-          <div class="field-row">
-            <label>Icon</label>
+        <div class="field-row">
+          <label>Icon <span class="sub">(choose a Minecraft icon or upload your own)</span></label>
+          <div class="icon-picker-wrap">
             <div class="icon-picker" id="ci-icon-picker"></div>
+            <button type="button" class="btn btn-secondary btn-xs" id="ci-upload-icon-btn">+ Custom Image</button>
           </div>
-          <div class="field-row">
-            <label>Group (optional)</label>
-            <input type="text" id="ci-group" placeholder="Optional tag" />
-          </div>
+        </div>
+        <div class="field-row">
+          <label>Group (optional)</label>
+          <input type="text" id="ci-group" placeholder="Optional tag" />
         </div>
       </div>
       <div class="modal-footer">
@@ -675,9 +724,20 @@
         <div class="field-row">
           <label>Server Software</label>
           <div class="segmented" id="cs-software-seg">
-            <button data-val="paper" class="active">Paper (Plugins)</button>
-            <button data-val="fabric">Fabric (Mods)</button>
-            <button data-val="purpur">Purpur (Fast)</button>
+            <button data-val="vanilla">Vanilla</button>
+            <button data-val="paper" class="active">Paper</button>
+            <button data-val="fabric">Fabric</button>
+            <button data-val="neoforge">NeoForge</button>
+            <button data-val="purpur">Purpur</button>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label>Hosting Access <span class="sub">(when clicking Create &amp; Start)</span></label>
+          <div class="segmented" id="cs-access-seg">
+            <button data-val="local" class="active">Local / LAN Only</button>
+            <button data-val="playit">Public (Playit Static IP)</button>
+            <button data-val="pinggy">Public (Pinggy Instant)</button>
           </div>
         </div>
 
@@ -731,6 +791,7 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-ghost" data-close-modal="modal-create-server">Cancel</button>
+        <button class="btn btn-secondary" id="cs-submit-start-btn">Create &amp; Start</button>
         <button class="btn btn-primary" id="cs-submit-btn">Create Server</button>
       </div>
     </div>
@@ -760,6 +821,41 @@
               <input type="text" id="id-group" />
             </div>
           </div>
+
+          <div class="two-col">
+            <div class="field-row">
+              <label>Minecraft Version</label>
+              <select id="id-mc-version"></select>
+            </div>
+            <div class="field-row">
+              <label class="inline-check"><input type="checkbox" id="id-snapshots" /> Include Snapshots</label>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <label>Loader / Edition</label>
+            <div class="segmented" id="id-loader-seg">
+              <button type="button" data-val="vanilla">Vanilla</button>
+              <button type="button" data-val="fabric">Fabric</button>
+              <button type="button" data-val="neoforge">NeoForge</button>
+              <button type="button" data-val="forge">Forge</button>
+              <button type="button" data-val="quilt">Quilt</button>
+            </div>
+          </div>
+
+          <div class="field-row" id="id-loader-ver-row">
+            <label>Loader Version</label>
+            <select id="id-loader-version"></select>
+          </div>
+
+          <div class="field-row">
+            <label>Icon <span class="sub">(choose a Minecraft icon or upload your own)</span></label>
+            <div class="icon-picker-wrap">
+              <div class="icon-picker" id="id-icon-picker"></div>
+              <button type="button" class="btn btn-secondary btn-xs" id="id-upload-icon-btn">+ Custom Image</button>
+            </div>
+          </div>
+
           <div class="field-row">
             <label>RAM Override <span class="mono-val" id="id-ram-val">Default</span></label>
             <input type="range" id="id-ram-range" min="0" max="16384" step="512" value="0" />

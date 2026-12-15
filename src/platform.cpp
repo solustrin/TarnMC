@@ -883,14 +883,35 @@ static void pump_win_pipe(HANDLE hRead, const std::string& stream_name,
     CloseHandle(hRead);
 }
 
+static HANDLE get_kill_on_close_job() {
+    static HANDLE job = []() -> HANDLE {
+        HANDLE h = CreateJobObjectW(nullptr, nullptr);
+        if (!h) return nullptr;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+        jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!SetInformationJobObject(h, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli))) {
+            CloseHandle(h);
+            return nullptr;
+        }
+        return h;
+    }();
+    return job;
+}
+
+static void join_or_detach(std::thread& t) {
+    if (!t.joinable()) return;
+    if (t.get_id() == std::this_thread::get_id()) t.detach();
+    else t.join();
+}
+
 ManagedProcess::ManagedProcess() = default;
 
 ManagedProcess::~ManagedProcess() {
     kill();
     if (impl_) {
-        if (impl_->wait_thr.joinable()) impl_->wait_thr.join();
-        if (impl_->stdout_thr.joinable()) impl_->stdout_thr.join();
-        if (impl_->stderr_thr.joinable()) impl_->stderr_thr.join();
+        join_or_detach(impl_->wait_thr);
+        join_or_detach(impl_->stdout_thr);
+        join_or_detach(impl_->stderr_thr);
         if (impl_->hStdinWrite) CloseHandle(impl_->hStdinWrite);
         if (impl_->hProcess) CloseHandle(impl_->hProcess);
     }
@@ -902,7 +923,8 @@ bool ManagedProcess::start(
     const fs::path& cwd,
     std::function<void(const std::string&, const std::string&)> on_line,
     std::function<void(int)> on_exit,
-    std::string& error_out
+    std::string& error_out,
+    bool kill_with_parent
 ) {
     SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE outR = nullptr, outW = nullptr, errR = nullptr, errW = nullptr, inR = nullptr, inW = nullptr;
@@ -946,6 +968,11 @@ bool ManagedProcess::start(
         error_out = "CreateProcess failed for " + exe + " (err " + std::to_string(GetLastError()) + ")";
         return false;
     }
+    if (kill_with_parent) {
+        if (HANDLE job = get_kill_on_close_job()) {
+            AssignProcessToJobObject(job, pi.hProcess);
+        }
+    }
     CloseHandle(pi.hThread);
 
     impl_ = std::make_unique<Impl>();
@@ -954,13 +981,15 @@ bool ManagedProcess::start(
     pid_.store((uint32_t)pi.dwProcessId);
     running_.store(true);
 
+    HANDLE hProc = pi.hProcess;
     impl_->stdout_thr = std::thread(pump_win_pipe, outR, "stdout", on_line);
     impl_->stderr_thr = std::thread(pump_win_pipe, errR, "stderr", on_line);
-    impl_->wait_thr = std::thread([this, on_exit]() {
-        WaitForSingleObject(impl_->hProcess, INFINITE);
+    impl_->wait_thr = std::thread([this, hProc, on_exit]() {
+        WaitForSingleObject(hProc, INFINITE);
         DWORD exit_code = 0;
-        GetExitCodeProcess(impl_->hProcess, &exit_code);
+        GetExitCodeProcess(hProc, &exit_code);
         running_.store(false);
+        // on_exit may drop the last shared_ptr<ManagedProcess>, so touch nothing in `this` after calling it
         if (on_exit) on_exit((int)exit_code);
     });
     return true;
@@ -1009,14 +1038,20 @@ static void pump_posix_fd(int fd, const std::string& stream_name,
     close(fd);
 }
 
+static void join_or_detach(std::thread& t) {
+    if (!t.joinable()) return;
+    if (t.get_id() == std::this_thread::get_id()) t.detach();
+    else t.join();
+}
+
 ManagedProcess::ManagedProcess() = default;
 
 ManagedProcess::~ManagedProcess() {
     kill();
     if (impl_) {
-        if (impl_->wait_thr.joinable()) impl_->wait_thr.join();
-        if (impl_->stdout_thr.joinable()) impl_->stdout_thr.join();
-        if (impl_->stderr_thr.joinable()) impl_->stderr_thr.join();
+        join_or_detach(impl_->wait_thr);
+        join_or_detach(impl_->stdout_thr);
+        join_or_detach(impl_->stderr_thr);
         if (impl_->stdin_fd >= 0) close(impl_->stdin_fd);
     }
 }
@@ -1027,7 +1062,8 @@ bool ManagedProcess::start(
     const fs::path& cwd,
     std::function<void(const std::string&, const std::string&)> on_line,
     std::function<void(int)> on_exit,
-    std::string& error_out
+    std::string& error_out,
+    bool /*kill_with_parent*/
 ) {
     int out_p[2], err_p[2], in_p[2];
     if (pipe(out_p) != 0 || pipe(err_p) != 0 || pipe(in_p) != 0) {

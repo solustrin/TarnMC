@@ -81,43 +81,118 @@ void inspect_jar_meta(const fs::path& jar, const std::string& fallback_fn,
                       std::string& title_out, std::optional<std::string>& ver_out,
                       std::vector<std::string>& loaders_out) {
     title_out = fallback_fn;
+    if (title_out.size() > 9 && title_out.substr(title_out.size() - 9) == ".disabled") {
+        title_out.resize(title_out.size() - 9);
+    }
     if (title_out.size() > 4 && title_out.substr(title_out.size() - 4) == ".jar") {
         title_out.resize(title_out.size() - 4);
     }
+    loaders_out.clear();
+    auto add_loader = [&](const std::string& l) {
+        if (std::find(loaders_out.begin(), loaders_out.end(), l) == loaders_out.end()) {
+            loaders_out.push_back(l);
+        }
+    };
+    bool got_title = false;
 
     if (auto txt = plat::read_zip_entry_text(jar, "fabric.mod.json")) {
+        add_loader("fabric");
         try {
             json j = json::parse(*txt);
-            title_out = j.value("name", j.value("id", title_out));
-            if (j.contains("version") && j["version"].is_string()) ver_out = j["version"].get<std::string>();
-            loaders_out = {"fabric"};
-            return;
+            if (!got_title) {
+                title_out = j.value("name", j.value("id", title_out));
+                got_title = true;
+            }
+            if (!ver_out && j.contains("version") && j["version"].is_string()) {
+                ver_out = j["version"].get<std::string>();
+            }
         } catch (...) {}
     }
     if (auto txt = plat::read_zip_entry_text(jar, "quilt.mod.json")) {
+        add_loader("quilt");
         try {
             json j = json::parse(*txt);
             if (j.contains("quilt_loader")) {
                 const auto& ql = j["quilt_loader"];
-                if (ql.contains("metadata") && ql["metadata"].contains("name")) {
+                if (!got_title && ql.contains("metadata") && ql["metadata"].contains("name")) {
                     title_out = ql["metadata"]["name"].get<std::string>();
+                    got_title = true;
                 }
-                if (ql.contains("version") && ql["version"].is_string()) ver_out = ql["version"].get<std::string>();
-                loaders_out = {"quilt"};
-                return;
+                if (!ver_out && ql.contains("version") && ql["version"].is_string()) {
+                    ver_out = ql["version"].get<std::string>();
+                }
             }
         } catch (...) {}
     }
-    for (const auto& [toml_path, ldr] : std::vector<std::pair<std::string, std::string>>{
-             {"META-INF/neoforge.mods.toml", "neoforge"}, {"META-INF/mods.toml", "forge"}}) {
-        if (auto txt = plat::read_zip_entry_text(jar, toml_path)) {
+    if (auto txt = plat::read_zip_entry_text(jar, "META-INF/neoforge.mods.toml")) {
+        add_loader("neoforge");
+        if (!got_title) {
             std::string dn = extract_toml_field(*txt, "displayName");
-            if (!dn.empty()) title_out = dn;
+            if (!dn.empty()) { title_out = dn; got_title = true; }
+        }
+        if (!ver_out) {
             std::string dv = extract_toml_field(*txt, "version");
             if (!dv.empty()) ver_out = dv;
-            loaders_out = {ldr};
-            return;
         }
+    }
+    if (auto txt = plat::read_zip_entry_text(jar, "META-INF/mods.toml")) {
+        // Older NeoForge (1.20.4) used mods.toml with neoforge dependency; check content
+        std::string low = *txt;
+        std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+        if (low.find("neoforge") != std::string::npos) add_loader("neoforge");
+        if (low.find("modid=\"forge\"") != std::string::npos || low.find("modid = \"forge\"") != std::string::npos ||
+            low.find("neoforge") == std::string::npos) {
+            add_loader("forge");
+        }
+        if (!got_title) {
+            std::string dn = extract_toml_field(*txt, "displayName");
+            if (!dn.empty()) { title_out = dn; got_title = true; }
+        }
+        if (!ver_out) {
+            std::string dv = extract_toml_field(*txt, "version");
+            if (!dv.empty()) ver_out = dv;
+        }
+    }
+    if (auto txt = plat::read_zip_entry_text(jar, "paper-plugin.yml")) {
+        add_loader("paper");
+        if (!got_title) {
+            std::istringstream iss(*txt);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (line.rfind("name:", 0) == 0) {
+                    std::string v = line.substr(5);
+                    size_t a = v.find_first_not_of(" \t\"'");
+                    size_t b = v.find_last_not_of(" \t\r\n\"'");
+                    if (a != std::string::npos && b >= a) { title_out = v.substr(a, b - a + 1); got_title = true; }
+                    break;
+                }
+            }
+        }
+    } else if (auto txt = plat::read_zip_entry_text(jar, "plugin.yml")) {
+        add_loader("paper");
+        if (!got_title) {
+            std::istringstream iss(*txt);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (line.rfind("name:", 0) == 0) {
+                    std::string v = line.substr(5);
+                    size_t a = v.find_first_not_of(" \t\"'");
+                    size_t b = v.find_last_not_of(" \t\r\n\"'");
+                    if (a != std::string::npos && b >= a) { title_out = v.substr(a, b - a + 1); got_title = true; }
+                    break;
+                }
+            }
+        }
+    }
+
+    // Fallback heuristic on filename if no metadata descriptor found
+    if (loaders_out.empty()) {
+        std::string low = fallback_fn;
+        std::transform(low.begin(), low.end(), low.begin(), ::tolower);
+        if (low.find("neoforge") != std::string::npos) add_loader("neoforge");
+        else if (low.find("fabric") != std::string::npos) add_loader("fabric");
+        else if (low.find("quilt") != std::string::npos) add_loader("quilt");
+        else if (low.find("forge") != std::string::npos) add_loader("forge");
     }
 }
 
@@ -165,7 +240,9 @@ json search(const std::string& query, const std::string& project_type,
                 {"downloads", h.value("downloads", (uint64_t)0)},
                 {"project_type", h.value("project_type", project_type)},
                 {"categories", h.value("categories", json::array())},
-                {"versions", h.value("versions", json::array())}
+                {"versions", h.value("versions", json::array())},
+                {"server_side", h.value("server_side", "unknown")},
+                {"client_side", h.value("client_side", "unknown")}
             });
         }
     }
@@ -174,6 +251,230 @@ json search(const std::string& query, const std::string& project_type,
         {"total_hits", data.value("total_hits", (uint64_t)0)},
         {"offset", offset},
         {"limit", clamped}
+    };
+}
+
+json search_server(
+    const std::string& query,
+    const std::string& software,
+    const std::optional<std::string>& mc_version,
+    const std::string& index,
+    uint32_t offset,
+    uint32_t limit
+) {
+    std::string sw = software;
+    std::transform(sw.begin(), sw.end(), sw.begin(), ::tolower);
+
+    std::vector<std::string> facets;
+    facets.push_back("[\"project_type:mod\"]");
+    if (mc_version && !mc_version->empty()) {
+        facets.push_back("[\"versions:" + *mc_version + "\"]");
+    }
+    if (sw == "fabric") {
+        facets.push_back("[\"categories:fabric\"]");
+        facets.push_back("[\"server_side:required\",\"server_side:optional\"]");
+    } else if (sw == "neoforge") {
+        facets.push_back("[\"categories:neoforge\"]");
+        facets.push_back("[\"server_side:required\",\"server_side:optional\"]");
+    } else if (sw == "purpur") {
+        facets.push_back("[\"categories:purpur\",\"categories:paper\",\"categories:spigot\",\"categories:bukkit\"]");
+    } else if (sw == "paper") {
+        facets.push_back("[\"categories:paper\",\"categories:spigot\",\"categories:bukkit\"]");
+    } else {
+        facets.push_back("[\"server_side:required\",\"server_side:optional\"]");
+    }
+
+    std::string fparam = "[";
+    for (size_t i = 0; i < facets.size(); ++i) {
+        if (i > 0) fparam += ",";
+        fparam += facets[i];
+    }
+    fparam += "]";
+
+    std::string safe_idx = (index == "downloads" || index == "follows" || index == "newest" || index == "updated")
+        ? index : "downloads";
+    uint32_t clamped = std::clamp(limit, 1u, 50u);
+
+    std::string url = std::string(API_BASE) + "/search?query=" + plat::url_encode(query) +
+                      "&facets=" + plat::url_encode(fparam) +
+                      "&index=" + safe_idx +
+                      "&offset=" + std::to_string(offset) +
+                      "&limit=" + std::to_string(clamped);
+
+    json data = mr_get(url);
+    json hits = json::array();
+    if (data.contains("hits") && data["hits"].is_array()) {
+        for (const auto& h : data["hits"]) {
+            hits.push_back({
+                {"project_id", h.value("project_id", "")},
+                {"slug", h.value("slug", "")},
+                {"title", h.value("title", "")},
+                {"description", h.value("description", "")},
+                {"author", h.value("author", "Unknown")},
+                {"icon_url", h.contains("icon_url") && h["icon_url"].is_string() ? h["icon_url"] : json(nullptr)},
+                {"downloads", h.value("downloads", (uint64_t)0)},
+                {"project_type", h.value("project_type", "mod")},
+                {"categories", h.value("categories", json::array())},
+                {"versions", h.value("versions", json::array())},
+                {"server_side", h.value("server_side", "unknown")},
+                {"client_side", h.value("client_side", "unknown")}
+            });
+        }
+    }
+    return json{
+        {"hits", hits},
+        {"total_hits", data.value("total_hits", (uint64_t)0)},
+        {"offset", offset},
+        {"limit", clamped}
+    };
+}
+
+static json get_project_versions_multi(
+    const std::string& project_id,
+    const std::optional<std::string>& mc_version,
+    const std::vector<std::string>& loaders_list
+) {
+    std::vector<std::string> qs;
+    if (mc_version && !mc_version->empty()) {
+        qs.push_back("game_versions=" + plat::url_encode("[\"" + *mc_version + "\"]"));
+    }
+    if (!loaders_list.empty()) {
+        json larr = json::array();
+        for (const auto& l : loaders_list) larr.push_back(l);
+        qs.push_back("loaders=" + plat::url_encode(larr.dump()));
+    }
+    std::string url = std::string(API_BASE) + "/project/" + project_id + "/version";
+    if (!qs.empty()) {
+        url += "?";
+        for (size_t i = 0; i < qs.size(); ++i) {
+            if (i > 0) url += "&";
+            url += qs[i];
+        }
+    }
+    json arr = mr_get(url);
+    json out = json::array();
+    if (arr.is_array()) {
+        for (size_t i = 0; i < arr.size() && i < 20; ++i) {
+            if (auto parsed = parse_version_obj(arr[i])) out.push_back(*parsed);
+        }
+    }
+    return out;
+}
+
+json install_server_mod_with_dependencies(
+    const LauncherPaths& paths,
+    const std::string& server_id,
+    const std::string& software,
+    const std::string& project_id,
+    const std::string& project_title,
+    const std::optional<std::string>& mc_version
+) {
+    std::string sw = software;
+    std::transform(sw.begin(), sw.end(), sw.begin(), ::tolower);
+    if (sw == "vanilla") {
+        throw std::runtime_error("Vanilla servers do not support mods or plugins. Create a Fabric, Paper, or Purpur server instead.");
+    }
+
+    std::vector<std::string> loaders_list;
+    std::string subdir = "mods";
+    if (sw == "fabric") {
+        loaders_list = {"fabric"};
+        subdir = "mods";
+    } else if (sw == "neoforge") {
+        loaders_list = {"neoforge"};
+        subdir = "mods";
+    } else if (sw == "purpur") {
+        loaders_list = {"purpur", "paper", "spigot", "bukkit"};
+        subdir = "plugins";
+    } else {
+        loaders_list = {"paper", "spigot", "bukkit"};
+        subdir = "plugins";
+    }
+
+    json versions = get_project_versions_multi(project_id, mc_version, loaders_list);
+    if (!versions.is_array() || versions.empty()) {
+        throw std::runtime_error("No compatible server build of " + project_title + " found for " +
+                                 sw + " " + mc_version.value_or(""));
+    }
+
+    fs::path target_dir = paths.server_dir(server_id) / subdir;
+    std::error_code ec;
+    fs::create_directories(target_dir, ec);
+
+    struct QueueItem {
+        json ver;
+        std::string title;
+        bool is_dep = false;
+    };
+    std::deque<QueueItem> queue;
+    std::set<std::string> visited;
+    visited.insert(versions[0]["project_id"].get<std::string>());
+    queue.push_back({versions[0], project_title, false});
+
+    std::string main_filename;
+    std::vector<std::string> dep_names;
+    size_t processed = 0;
+
+    while (!queue.empty() && processed < 20) {
+        auto item = queue.front();
+        queue.pop_front();
+        ++processed;
+
+        std::string fn = sanitize_filename(item.ver["filename"].get<std::string>());
+        fs::path dest_path = target_dir / fn;
+        if (!fs::exists(dest_path)) {
+            std::string err;
+            if (!plat::http_download_file(item.ver["download_url"].get<std::string>(), dest_path, err)) {
+                throw std::runtime_error("Failed downloading " + fn + ": " + err);
+            }
+        }
+        if (!item.is_dep) main_filename = fn;
+
+        if (item.is_dep) {
+            std::string title = item.title;
+            if (title.empty()) {
+                try {
+                    json pj = mr_get(std::string(API_BASE) + "/project/" + item.ver["project_id"].get<std::string>());
+                    title = pj.value("title", fn);
+                } catch (...) {
+                    title = fn;
+                }
+            }
+            dep_names.push_back(title);
+        }
+
+        if (item.ver.contains("dependencies") && item.ver["dependencies"].is_array()) {
+            for (const auto& dep : item.ver["dependencies"]) {
+                if (dep.value("dependency_type", "") != "required") continue;
+                std::string dep_pid = dep.contains("project_id") && dep["project_id"].is_string()
+                    ? dep["project_id"].get<std::string>() : "";
+                if (!dep_pid.empty() && visited.count(dep_pid)) continue;
+
+                std::optional<json> dv;
+                if (dep.contains("version_id") && dep["version_id"].is_string()) {
+                    try {
+                        json raw = mr_get(std::string(API_BASE) + "/version/" + dep["version_id"].get<std::string>());
+                        dv = parse_version_obj(raw);
+                    } catch (...) {}
+                } else if (!dep_pid.empty()) {
+                    try {
+                        json list = get_project_versions_multi(dep_pid, mc_version, loaders_list);
+                        if (list.is_array() && !list.empty()) dv = list[0];
+                    } catch (...) {}
+                }
+
+                if (dv && visited.insert((*dv)["project_id"].get<std::string>()).second) {
+                    queue.push_back({*dv, "", true});
+                }
+            }
+        }
+    }
+
+    return json{
+        {"main_mod", project_title},
+        {"filename", main_filename},
+        {"folder", subdir},
+        {"dependencies", dep_names}
     };
 }
 
@@ -466,12 +767,20 @@ std::vector<InstalledMod> list_instance_mods(const LauncherPaths& paths, const s
         bool is_dis = fn.size() > 13 && fn.substr(fn.size() - 13) == ".jar.disabled";
         if (!is_jar && !is_dis) continue;
         std::string base = is_dis ? fn.substr(0, fn.size() - 9) : fn;
-        out.push_back({fn, is_jar, entry.file_size(ec), fs::exists(paths.mod_library_dir / base, ec)});
+        std::string mod_name;
+        std::vector<std::string> loaders;
+        inspect_jar_loaders(entry.path(), fn, mod_name, loaders);
+        out.push_back({fn, is_jar, entry.file_size(ec), fs::exists(paths.mod_library_dir / base, ec), loaders, mod_name});
     }
     std::sort(out.begin(), out.end(), [](const InstalledMod& a, const InstalledMod& b) {
         return a.filename < b.filename;
     });
     return out;
+}
+
+void inspect_jar_loaders(const fs::path& jar, const std::string& fallback_fn, std::string& title_out, std::vector<std::string>& loaders_out) {
+    std::optional<std::string> ver_unused;
+    inspect_jar_meta(jar, fallback_fn, title_out, ver_unused, loaders_out);
 }
 
 std::string toggle_instance_mod(const LauncherPaths& paths, const std::string& instance_id, const std::string& filename) {

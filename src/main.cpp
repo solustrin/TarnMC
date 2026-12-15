@@ -110,6 +110,15 @@ struct AppContext {
                 if (!u.empty()) sb_uri = u;
             }
 
+            json custom_icons = json::object();
+            for (const auto& inst : snap.instances) {
+                if (inst.icon.rfind("custom:", 0) == 0) {
+                    std::string fn = inst.icon.substr(7);
+                    std::string u = paths.media_data_uri(fn);
+                    if (!u.empty()) custom_icons[inst.icon] = u;
+                }
+            }
+
             std::vector<std::string> r_insts, r_srvs;
             {
                 std::lock_guard<std::mutex> lk(proc_mu);
@@ -117,14 +126,16 @@ struct AppContext {
                 for (const auto& [id, p] : running_servers) if (p && p->is_running()) r_srvs.push_back(id);
             }
             auto ts = tunnel.status();
-            json ts_j = {{"running", ts.running}, {"local_port", ts.local_port}};
+            json ts_j = {{"running", ts.running}, {"local_port", ts.local_port}, {"provider", ts.provider}};
             put_opt(ts_j, "public_address", ts.public_address);
+            put_opt(ts_j, "claim_url", ts.claim_url);
 
             return json{
                 {"state", snap},
                 {"custom_font_assets", font_assets},
                 {"background_data_uri", bg_uri},
                 {"sidebar_media_data_uri", sb_uri},
+                {"custom_icon_uris", custom_icons},
                 {"running_instance_ids", r_insts},
                 {"running_server_ids", r_srvs},
                 {"tunnel_status", ts_j},
@@ -156,8 +167,8 @@ struct AppContext {
             std::string mc_ver = arg_str("mcVersion");
             std::string name = arg_str("name");
             if (name.empty()) name = mc_ver;
-            std::string loader = arg_str("loader", "fabric");
-            if (loader == "vanilla" || loader.empty()) loader = "fabric";
+            std::string loader = arg_str("loader", "vanilla");
+            if (loader.empty()) loader = "vanilla";
 
             Instance inst;
             inst.id = plat::uuid_v4();
@@ -493,8 +504,8 @@ struct AppContext {
             std::string ver = arg_str("mcVersion", "1.21.4");
             std::string name = arg_str("name");
             if (name.empty()) {
-                std::string cap = sw;
-                if (!cap.empty()) cap[0] = (char)std::toupper((unsigned char)cap[0]);
+                std::string cap = (sw == "neoforge") ? "NeoForge" : sw;
+                if (sw != "neoforge" && !cap.empty()) cap[0] = (char)std::toupper((unsigned char)cap[0]);
                 name = cap + " " + ver;
             }
             ServerProfile s;
@@ -607,10 +618,17 @@ struct AppContext {
         }
         if (cmd == "start_tunnel") {
             uint16_t port = args.value("localPort", (uint16_t)25565);
-            std::string relay = arg_str("relayHost", "bore.pub");
-            tunnel.start(port, relay, [this](const TunnelStatus& st, const std::string& line) {
-                json ev = {{"running", st.running}, {"local_port", st.local_port}, {"line", line}};
+            std::string provider = arg_str("provider", "playit");
+            std::string relay = arg_str("relayHost", "");
+            tunnel.start(port, provider, relay, paths.root, [this](const TunnelStatus& st, const std::string& line) {
+                json ev = {
+                    {"running", st.running},
+                    {"local_port", st.local_port},
+                    {"provider", st.provider},
+                    {"line", line}
+                };
                 put_opt(ev, "public_address", st.public_address);
+                put_opt(ev, "claim_url", st.claim_url);
                 emit("tunnel-event", ev);
             });
             return nullptr;
@@ -620,34 +638,55 @@ struct AppContext {
             return nullptr;
         }
 
-        // Fabric Server Mods
-        if (cmd == "list_server_mods") return servers::list_server_mods(paths, arg_str("serverId"));
-        if (cmd == "apply_shared_mod_to_server") { servers::apply_shared_mod_to_server(paths, arg_str("serverId"), arg_str("filename")); return nullptr; }
-        if (cmd == "remove_shared_mod_from_server") { servers::remove_shared_mod_from_server(paths, arg_str("serverId"), arg_str("filename")); return nullptr; }
-        if (cmd == "toggle_server_mod") return servers::toggle_server_mod(paths, arg_str("serverId"), arg_str("filename"));
-        if (cmd == "delete_server_mod") { servers::delete_server_mod(paths, arg_str("serverId"), arg_str("filename")); return nullptr; }
-        if (cmd == "import_local_mods_to_server") {
-            std::string sid = arg_str("serverId");
-            auto imported = modrinth::import_local_jars(paths, std::nullopt);
-            if (!imported.empty()) {
-                {
-                    std::lock_guard<std::mutex> lk(data_mu);
-                    for (const auto& e : imported) {
-                        auto it = std::find_if(data.shared_mods.begin(), data.shared_mods.end(),
-                                               [&](const SharedMod& m) { return m.filename == e.filename; });
-                        if (it != data.shared_mods.end()) *it = e;
-                        else data.shared_mods.insert(data.shared_mods.begin(), e);
-                    }
-                    paths.save_state(data);
-                }
-                for (const auto& e : imported) {
-                    servers::apply_shared_mod_to_server(paths, sid, e.filename);
-                }
+        // Server Mods & Plugins (isolated per server, separate from client mods)
+        auto get_server_profile = [&](const std::string& sid) -> ServerProfile {
+            std::lock_guard<std::mutex> lk(data_mu);
+            for (const auto& s : data.servers) {
+                if (s.id == sid) return s;
             }
-            return imported;
+            throw std::runtime_error("Server not found");
+        };
+        if (cmd == "list_server_players") {
+            return servers::list_known_players(paths, arg_str("serverId"));
         }
-        if (cmd == "sync_instance_mods_to_server") {
-            return servers::sync_instance_mods_to_server(paths, arg_str("instanceId"), arg_str("serverId"));
+        if (cmd == "list_server_mods") {
+            auto srv = get_server_profile(arg_str("serverId"));
+            return servers::list_server_mods(paths, srv.id, srv.software);
+        }
+        if (cmd == "toggle_server_mod") {
+            auto srv = get_server_profile(arg_str("serverId"));
+            return servers::toggle_server_mod(paths, srv.id, srv.software, arg_str("filename"));
+        }
+        if (cmd == "delete_server_mod") {
+            auto srv = get_server_profile(arg_str("serverId"));
+            servers::delete_server_mod(paths, srv.id, srv.software, arg_str("filename"));
+            return nullptr;
+        }
+        if (cmd == "import_local_mods_to_server") {
+            auto srv = get_server_profile(arg_str("serverId"));
+            return servers::import_local_server_jars(paths, srv.id, srv.software);
+        }
+        if (cmd == "search_server_modrinth") {
+            auto srv = get_server_profile(arg_str("serverId"));
+            return modrinth::search_server(
+                arg_str("query"),
+                srv.software,
+                srv.mc_version,
+                arg_str("index", "downloads"),
+                args.value("offset", 0u),
+                args.value("limit", 18u)
+            );
+        }
+        if (cmd == "install_server_modrinth_mod") {
+            auto srv = get_server_profile(arg_str("serverId"));
+            return modrinth::install_server_mod_with_dependencies(
+                paths,
+                srv.id,
+                srv.software,
+                arg_str("projectId"),
+                arg_str("projectTitle"),
+                srv.mc_version
+            );
         }
 
         // Extras & Media
@@ -691,6 +730,19 @@ struct AppContext {
                 }
             }
             return nullptr;
+        }
+
+        if (cmd == "import_instance_icon") {
+            auto files = plat::pick_files_dialog(
+                "Choose Instance Icon",
+                "Images", {"png", "jpg", "jpeg", "webp", "gif"}, false
+            );
+            if (files.empty()) return nullptr;
+            fs::path src = files[0];
+            std::string ext = src.extension().string();
+            std::string fn = "ico-" + plat::uuid_v4() + ext;
+            fs::copy_file(src, paths.media_dir / fn, fs::copy_options::overwrite_existing);
+            return json{{"icon_key", "custom:" + fn}, {"data_uri", paths.media_data_uri(fn)}};
         }
 
         if (cmd == "import_background_image" || cmd == "import_sidebar_media") {
@@ -783,8 +835,19 @@ int main() {
     ctx.shutting_down.store(true);
     ctx.tunnel.stop();
     {
-        std::lock_guard<std::mutex> lk(ctx.proc_mu);
-        for (auto& [_, p] : ctx.running_servers) if (p) p->kill();
+        std::vector<std::shared_ptr<tarn::plat::ManagedProcess>> srv_procs;
+        {
+            std::lock_guard<std::mutex> lk(ctx.proc_mu);
+            for (auto& [_, p] : ctx.running_servers) if (p && p->is_running()) srv_procs.push_back(p);
+        }
+        for (auto& p : srv_procs) p->write_stdin("stop\n");
+        for (int i = 0; i < 25; ++i) {
+            bool any_alive = false;
+            for (auto& p : srv_procs) if (p->is_running()) any_alive = true;
+            if (!any_alive) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        for (auto& p : srv_procs) if (p->is_running()) p->kill();
     }
 
 #ifdef _WIN32

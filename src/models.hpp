@@ -96,6 +96,7 @@ struct LauncherSettings {
     bool close_on_launch = false;
     bool hide_authlib_server_name = true;
     std::optional<std::string> msa_client_id;
+    std::optional<std::string> playit_static_ip;
     std::vector<CustomFontEntry> custom_fonts;
 };
 
@@ -121,6 +122,8 @@ struct InstalledMod {
     bool enabled = true;
     uint64_t size_bytes = 0;
     bool is_shared = false;
+    std::vector<std::string> loaders;
+    std::string mod_name;
 };
 
 // ---------- JSON Helpers ----------
@@ -265,6 +268,7 @@ inline void to_json(json& j, const LauncherSettings& s) {
     put_opt(j, "background_image", s.background_image);
     put_opt(j, "default_java_path", s.default_java_path);
     put_opt(j, "msa_client_id", s.msa_client_id);
+    put_opt(j, "playit_static_ip", s.playit_static_ip);
 }
 inline void from_json(const json& j, LauncherSettings& s) {
     LauncherSettings d;
@@ -289,6 +293,7 @@ inline void from_json(const json& j, LauncherSettings& s) {
     s.close_on_launch = get_or<bool>(j, "close_on_launch", d.close_on_launch);
     s.hide_authlib_server_name = get_or<bool>(j, "hide_authlib_server_name", d.hide_authlib_server_name);
     s.msa_client_id = get_opt<std::string>(j, "msa_client_id");
+    s.playit_static_ip = get_opt<std::string>(j, "playit_static_ip");
     s.custom_fonts = get_or<std::vector<CustomFontEntry>>(j, "custom_fonts", {});
 }
 
@@ -315,7 +320,14 @@ inline void to_json(json& j, const JavaInstallation& ji) {
 }
 
 inline void to_json(json& j, const InstalledMod& im) {
-    j = json{{"filename", im.filename}, {"enabled", im.enabled}, {"size_bytes", im.size_bytes}, {"is_shared", im.is_shared}};
+    j = json{
+        {"filename", im.filename},
+        {"enabled", im.enabled},
+        {"size_bytes", im.size_bytes},
+        {"is_shared", im.is_shared},
+        {"loaders", im.loaders},
+        {"mod_name", im.mod_name}
+    };
 }
 
 } // namespace tarn

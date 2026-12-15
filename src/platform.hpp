@@ -101,7 +101,8 @@ public:
         const fs::path& cwd,
         std::function<void(const std::string& stream, const std::string& line)> on_line,
         std::function<void(int exit_code)> on_exit,
-        std::string& error_out
+        std::string& error_out,
+        bool kill_with_parent = false
     );
 
     bool write_stdin(const std::string& text);

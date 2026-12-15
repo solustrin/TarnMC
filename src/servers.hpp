@@ -20,12 +20,11 @@ std::shared_ptr<plat::ManagedProcess> start_server(
     std::function<void(int exit_code)> on_exit
 );
 
-// Fabric server mod management
-std::vector<InstalledMod> list_server_mods(const LauncherPaths& paths, const std::string& server_id);
-void apply_shared_mod_to_server(const LauncherPaths& paths, const std::string& server_id, const std::string& filename);
-void remove_shared_mod_from_server(const LauncherPaths& paths, const std::string& server_id, const std::string& filename);
-std::string toggle_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& filename);
-void delete_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& filename);
-size_t sync_instance_mods_to_server(const LauncherPaths& paths, const std::string& instance_id, const std::string& server_id);
+// Server mods / plugins management (isolated per-server from client mod library)
+std::vector<InstalledMod> list_server_mods(const LauncherPaths& paths, const std::string& server_id, const std::string& software);
+std::vector<std::string> import_local_server_jars(const LauncherPaths& paths, const std::string& server_id, const std::string& software);
+std::string toggle_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& software, const std::string& filename);
+void delete_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& software, const std::string& filename);
+std::vector<std::string> list_known_players(const LauncherPaths& paths, const std::string& server_id);
 
 } // namespace tarn::servers

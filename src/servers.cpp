@@ -2,9 +2,11 @@
 #include "java.hpp"
 #include "loaders.hpp"
 #include "minecraft.hpp"
+#include "modrinth.hpp"
 
 #include <algorithm>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 
 namespace tarn::servers {
@@ -39,9 +41,40 @@ void write_server_properties(const fs::path& path, const ServerProfile& server) 
     for (const auto& l : lines) ofs << l << "\n";
 }
 
-void download_server_jar(const ServerProfile& server, const fs::path& dest) {
+void download_server_jar(const LauncherPaths& paths, const ServerProfile& server, const fs::path& dest) {
     std::string url;
-    if (server.software == "paper") {
+    if (server.software == "vanilla") {
+        // Fetch official Mojang server.jar URL from version_manifest_v2.json
+        json manifest;
+        auto rm = plat::http_request("GET", "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json");
+        if (rm.error.empty() && rm.status >= 200 && rm.status < 300) {
+            manifest = json::parse(rm.body);
+        } else if (fs::exists(paths.meta_dir / "version_manifest_v2.json")) {
+            std::ifstream ifs(paths.meta_dir / "version_manifest_v2.json");
+            manifest = json::parse(ifs);
+        } else {
+            throw std::runtime_error("Failed fetching Mojang version manifest");
+        }
+        std::string ver_url;
+        if (manifest.contains("versions") && manifest["versions"].is_array()) {
+            for (const auto& v : manifest["versions"]) {
+                if (v.value("id", "") == server.mc_version) {
+                    ver_url = v.value("url", "");
+                    break;
+                }
+            }
+        }
+        if (ver_url.empty()) throw std::runtime_error("Vanilla version " + server.mc_version + " not found");
+        auto rv = plat::http_request("GET", ver_url);
+        if (!rv.error.empty() || rv.status < 200 || rv.status >= 300) {
+            throw std::runtime_error("Failed fetching Vanilla metadata for " + server.mc_version);
+        }
+        json vj = json::parse(rv.body);
+        if (!vj.contains("downloads") || !vj["downloads"].contains("server") || !vj["downloads"]["server"].contains("url")) {
+            throw std::runtime_error("Mojang does not provide a dedicated server JAR for " + server.mc_version);
+        }
+        url = vj["downloads"]["server"]["url"].get<std::string>();
+    } else if (server.software == "paper") {
         auto r = plat::http_request("GET", "https://fill.papermc.io/v3/projects/paper/versions/" +
                                            plat::url_encode(server.mc_version) + "/builds/latest");
         if (!r.error.empty() || r.status < 200 || r.status >= 300) {
@@ -74,11 +107,98 @@ void download_server_jar(const ServerProfile& server, const fs::path& dest) {
     }
 }
 
+std::string neoforge_prefix_for_mc(const std::string& mc_version) {
+    if (mc_version.rfind("1.", 0) == 0) {
+        std::string rest = mc_version.substr(2);
+        return (rest.find('.') != std::string::npos) ? (rest + ".") : (rest + ".0.");
+    }
+    size_t dots = (size_t)std::count(mc_version.begin(), mc_version.end(), '.');
+    return (dots == 1) ? (mc_version + ".0.") : (mc_version + ".");
+}
+
+std::optional<fs::path> find_neoforge_args_file(const fs::path& server_dir) {
+    fs::path nf_base = server_dir / "libraries" / "net" / "neoforged" / "neoforge";
+    std::error_code ec;
+    if (!fs::exists(nf_base, ec)) return std::nullopt;
+#ifdef _WIN32
+    const char* args_name = "win_args.txt";
+#else
+    const char* args_name = "unix_args.txt";
+#endif
+    for (const auto& entry : fs::directory_iterator(nf_base, ec)) {
+        if (!entry.is_directory()) continue;
+        fs::path cand = entry.path() / args_name;
+        if (fs::exists(cand, ec)) return cand;
+    }
+    return std::nullopt;
+}
+
+fs::path ensure_neoforge_server_installed(
+    const ServerProfile& server,
+    const std::string& java_path,
+    const fs::path& dir,
+    const std::function<void(const std::string&, const std::string&)>& on_log
+) {
+    if (auto existing = find_neoforge_args_file(dir)) {
+        return *existing;
+    }
+    auto lvs = loaders::fetch_versions("neoforge", server.mc_version);
+    if (lvs.empty()) {
+        throw std::runtime_error("No NeoForge build found for Minecraft " + server.mc_version);
+    }
+    std::string nf_ver = lvs[0].version;
+    for (const auto& opt : lvs) {
+        if (opt.stable) { nf_ver = opt.version; break; }
+    }
+
+    std::string url = "https://maven.neoforged.net/releases/net/neoforged/neoforge/" +
+                      plat::url_encode(nf_ver) + "/neoforge-" + plat::url_encode(nf_ver) + "-installer.jar";
+    fs::path installer = dir / ("neoforge-" + nf_ver + "-installer.jar");
+    if (on_log) on_log("info", "[Tarn] Downloading NeoForge " + nf_ver + " installer...");
+    std::string err;
+    if (!plat::http_download_file(url, installer, err)) {
+        throw std::runtime_error("Failed downloading NeoForge installer: " + err);
+    }
+
+    if (on_log) on_log("info", "[Tarn] Running NeoForge server installer (this may take 30-60 seconds on first run)...");
+    auto res = plat::run_process_capture(java_path, {"-jar", installer.string(), "--installServer"}, dir);
+    std::error_code ec;
+    fs::remove(installer, ec);
+    fs::remove(installer.string() + ".log", ec);
+    if (res.exit_code != 0) {
+        throw std::runtime_error("NeoForge server installer failed (exit " + std::to_string(res.exit_code) + "): " + res.stderr_str);
+    }
+
+    auto installed = find_neoforge_args_file(dir);
+    if (!installed) {
+        throw std::runtime_error("NeoForge server install completed but args file was not found");
+    }
+    return *installed;
+}
+
 } // namespace
 
 std::vector<std::string> fetch_versions(const LauncherPaths& paths, const std::string& software) {
     std::vector<std::string> out;
-    if (software == "paper") {
+    if (software == "neoforge") {
+        auto r = plat::http_request("GET", "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge");
+        if (!r.error.empty() || r.status < 200 || r.status >= 300) throw std::runtime_error("NeoForge Maven API error");
+        json j = json::parse(r.body);
+        std::vector<std::string> nf_vers;
+        if (j.contains("versions") && j["versions"].is_array()) {
+            for (const auto& v : j["versions"]) if (v.is_string()) nf_vers.push_back(v.get<std::string>());
+        }
+        auto mc_vers = mc::fetch_versions(paths, false);
+        for (const auto& mv : mc_vers) {
+            std::string pre = neoforge_prefix_for_mc(mv.id);
+            bool has = false;
+            for (const auto& nv : nf_vers) {
+                if (nv.rfind(pre, 0) == 0) { has = true; break; }
+            }
+            if (has) out.push_back(mv.id);
+        }
+        if (out.empty()) out = {"1.21.4", "1.21.1", "1.20.4"};
+    } else if (software == "paper") {
         auto r = plat::http_request("GET", "https://fill.papermc.io/v3/projects/paper");
         if (!r.error.empty() || r.status < 200 || r.status >= 300) throw std::runtime_error("Paper API error");
         json j = json::parse(r.body);
@@ -101,7 +221,7 @@ std::vector<std::string> fetch_versions(const LauncherPaths& paths, const std::s
         }
     } else {
         auto vers = mc::fetch_versions(paths, false);
-        for (size_t i = 0; i < vers.size() && i < 40; ++i) out.push_back(vers[i].id);
+        for (size_t i = 0; i < vers.size() && i < 80; ++i) out.push_back(vers[i].id);
     }
     return out;
 }
@@ -117,7 +237,11 @@ std::shared_ptr<plat::ManagedProcess> start_server(
     fs::path dir = paths.server_dir(server.id);
     std::error_code ec;
     fs::create_directories(dir, ec);
-    fs::create_directories(dir / (server.software == "fabric" ? "mods" : "plugins"), ec);
+    if (server.software == "fabric" || server.software == "neoforge") {
+        fs::create_directories(dir / "mods", ec);
+    } else if (server.software == "paper" || server.software == "purpur") {
+        fs::create_directories(dir / "plugins", ec);
+    }
 
     {
         std::ofstream eula(dir / "eula.txt");
@@ -132,38 +256,50 @@ std::shared_ptr<plat::ManagedProcess> start_server(
         [&](const std::string& msg, float) { if (on_log) on_log("info", "[Tarn/Java] " + msg); }
     );
 
-    fs::path jar = dir / "server.jar";
-    if (!fs::exists(jar)) {
-        if (on_log) on_log("info", "[Tarn] Downloading " + server.software + " " + server.mc_version + " server JAR...");
-        download_server_jar(server, jar);
+    uint32_t mem = (std::max)(1024u, server.memory_mb);
+    std::vector<std::string> jvm_args = {
+        "-Xms" + std::to_string((std::max)(512u, mem / 2)) + "M",
+        "-Xmx" + std::to_string(mem) + "M",
+        "-XX:+UseG1GC"
+    };
+
+    if (server.software == "neoforge") {
+        fs::path args_file = ensure_neoforge_server_installed(server, java_path, dir, on_log);
+        fs::path rel_args = fs::relative(args_file, dir, ec);
+        jvm_args.push_back("@" + (ec ? args_file.string() : rel_args.string()));
+        jvm_args.push_back("nogui");
+    } else {
+        fs::path jar = dir / "server.jar";
+        if (!fs::exists(jar)) {
+            if (on_log) on_log("info", "[Tarn] Downloading " + server.software + " " + server.mc_version + " server JAR...");
+            download_server_jar(paths, server, jar);
+        }
+        jvm_args.push_back("-jar");
+        jvm_args.push_back("server.jar");
+        jvm_args.push_back("nogui");
     }
 
-    uint32_t mem = (std::max)(1024u, server.memory_mb);
     if (on_log) {
-        on_log("info", "[Tarn] Starting server on port " + std::to_string(server.port) +
+        on_log("info", "[Tarn] Starting " + server.software + " server on port " + std::to_string(server.port) +
                        " (" + std::to_string(mem) + " MB RAM, online-mode=" +
                        (server.online_mode ? "true" : "false") + ")...");
     }
 
     auto proc = std::make_shared<plat::ManagedProcess>();
     std::string err;
-    bool ok = proc->start(
-        java_path,
-        {
-            "-Xms" + std::to_string((std::max)(512u, mem / 2)) + "M",
-            "-Xmx" + std::to_string(mem) + "M",
-            "-XX:+UseG1GC",
-            "-jar", "server.jar", "nogui"
-        },
-        dir, on_log, on_exit, err
-    );
+    bool ok = proc->start(java_path, jvm_args, dir, on_log, on_exit, err, true);
     if (!ok) throw std::runtime_error(err);
     return proc;
 }
 
-std::vector<InstalledMod> list_server_mods(const LauncherPaths& paths, const std::string& server_id) {
-    fs::path mdir = paths.server_dir(server_id) / "mods";
+static fs::path server_addons_dir(const LauncherPaths& paths, const std::string& server_id, const std::string& software) {
+    return paths.server_dir(server_id) / ((software == "fabric" || software == "neoforge") ? "mods" : "plugins");
+}
+
+std::vector<InstalledMod> list_server_mods(const LauncherPaths& paths, const std::string& server_id, const std::string& software) {
     std::vector<InstalledMod> out;
+    if (software == "vanilla") return out;
+    fs::path mdir = server_addons_dir(paths, server_id, software);
     std::error_code ec;
     if (!fs::exists(mdir, ec)) return out;
     for (const auto& entry : fs::directory_iterator(mdir, ec)) {
@@ -172,8 +308,10 @@ std::vector<InstalledMod> list_server_mods(const LauncherPaths& paths, const std
         bool is_jar = fn.size() > 4 && fn.substr(fn.size() - 4) == ".jar";
         bool is_dis = fn.size() > 13 && fn.substr(fn.size() - 13) == ".jar.disabled";
         if (!is_jar && !is_dis) continue;
-        std::string base = is_dis ? fn.substr(0, fn.size() - 9) : fn;
-        out.push_back({fn, is_jar, entry.file_size(ec), fs::exists(paths.mod_library_dir / base, ec)});
+        std::string mod_name;
+        std::vector<std::string> loaders;
+        modrinth::inspect_jar_loaders(entry.path(), fn, mod_name, loaders);
+        out.push_back({fn, is_jar, entry.file_size(ec), false, loaders, mod_name});
     }
     std::sort(out.begin(), out.end(), [](const InstalledMod& a, const InstalledMod& b) {
         return a.filename < b.filename;
@@ -181,29 +319,31 @@ std::vector<InstalledMod> list_server_mods(const LauncherPaths& paths, const std
     return out;
 }
 
-void apply_shared_mod_to_server(const LauncherPaths& paths, const std::string& server_id, const std::string& filename) {
-    std::string safe = sanitize_filename(filename);
-    fs::path src = paths.mod_library_dir / safe;
-    if (!fs::exists(src)) throw std::runtime_error("Mod not found in shared library");
-    fs::path mdir = paths.server_dir(server_id) / "mods";
+std::vector<std::string> import_local_server_jars(const LauncherPaths& paths, const std::string& server_id, const std::string& software) {
+    if (software == "vanilla") {
+        throw std::runtime_error("Vanilla servers do not support mods or plugins.");
+    }
+    std::string label = (software == "fabric" || software == "neoforge") ? "Server Mods (.jar)" : "Server Plugins (.jar)";
+    auto files = plat::pick_files_dialog("Select " + label, label, {"jar"}, true);
+    std::vector<std::string> added;
+    if (files.empty()) return added;
+
+    fs::path dst_dir = server_addons_dir(paths, server_id, software);
     std::error_code ec;
-    fs::create_directories(mdir, ec);
-    fs::remove(mdir / (safe + ".disabled"), ec);
-    link_or_copy(src, mdir / safe);
+    fs::create_directories(dst_dir, ec);
+    for (const auto& src : files) {
+        std::string safe = sanitize_filename(src.filename().string());
+        if (safe.size() < 4 || safe.substr(safe.size() - 4) != ".jar") continue;
+        fs::copy_file(src, dst_dir / safe, fs::copy_options::overwrite_existing, ec);
+        if (!ec) added.push_back(safe);
+    }
+    return added;
 }
 
-void remove_shared_mod_from_server(const LauncherPaths& paths, const std::string& server_id, const std::string& filename) {
-    std::string safe = sanitize_filename(filename);
-    fs::path mdir = paths.server_dir(server_id) / "mods";
-    std::error_code ec;
-    fs::remove(mdir / safe, ec);
-    fs::remove(mdir / (safe + ".disabled"), ec);
-}
-
-std::string toggle_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& filename) {
-    fs::path mdir = paths.server_dir(server_id) / "mods";
+std::string toggle_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& software, const std::string& filename) {
+    fs::path mdir = server_addons_dir(paths, server_id, software);
     fs::path src = mdir / filename;
-    if (!fs::exists(src)) throw std::runtime_error("Mod not found");
+    if (!fs::exists(src)) throw std::runtime_error("File not found");
     std::string next = (filename.size() > 9 && filename.substr(filename.size() - 9) == ".disabled")
         ? filename.substr(0, filename.size() - 9)
         : (filename + ".disabled");
@@ -211,27 +351,33 @@ std::string toggle_server_mod(const LauncherPaths& paths, const std::string& ser
     return next;
 }
 
-void delete_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& filename) {
+void delete_server_mod(const LauncherPaths& paths, const std::string& server_id, const std::string& software, const std::string& filename) {
     std::error_code ec;
-    fs::remove(paths.server_dir(server_id) / "mods" / filename, ec);
+    fs::remove(server_addons_dir(paths, server_id, software) / filename, ec);
 }
 
-size_t sync_instance_mods_to_server(const LauncherPaths& paths, const std::string& instance_id, const std::string& server_id) {
-    fs::path src_dir = paths.instance_mc_dir(instance_id) / "mods";
-    fs::path dst_dir = paths.server_dir(server_id) / "mods";
-    std::error_code ec;
-    fs::create_directories(dst_dir, ec);
-    size_t count = 0;
-    if (!fs::exists(src_dir, ec)) return 0;
-    for (const auto& entry : fs::directory_iterator(src_dir, ec)) {
-        if (!entry.is_regular_file()) continue;
-        std::string fn = entry.path().filename().string();
-        if (fn.size() > 4 && fn.substr(fn.size() - 4) == ".jar") {
-            link_or_copy(entry.path(), dst_dir / fn);
-            ++count;
-        }
+std::vector<std::string> list_known_players(const LauncherPaths& paths, const std::string& server_id) {
+    std::set<std::string> seen;
+    std::vector<std::string> out;
+    fs::path dir = paths.server_dir(server_id);
+    for (const char* fname : {"usercache.json", "ops.json", "whitelist.json"}) {
+        fs::path p = dir / fname;
+        std::error_code ec;
+        if (!fs::exists(p, ec)) continue;
+        try {
+            std::ifstream ifs(p);
+            json arr = json::parse(ifs);
+            if (arr.is_array()) {
+                for (const auto& item : arr) {
+                    if (item.is_object() && item.contains("name") && item["name"].is_string()) {
+                        std::string n = item["name"].get<std::string>();
+                        if (!n.empty() && seen.insert(n).second) out.push_back(n);
+                    }
+                }
+            }
+        } catch (...) {}
     }
-    return count;
+    return out;
 }
 
 } // namespace tarn::servers

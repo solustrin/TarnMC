@@ -1,6 +1,7 @@
 #include "loaders.hpp"
 #include "platform.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <stdexcept>
 
@@ -71,7 +72,8 @@ std::vector<LoaderVersionOption> fetch_versions(const std::string& loader, const
             std::string rest = mc_version.substr(2);
             prefix = (rest.find('.') != std::string::npos) ? (rest + ".") : (rest + ".0.");
         } else {
-            prefix = mc_version + ".";
+            size_t dots = (size_t)std::count(mc_version.begin(), mc_version.end(), '.');
+            prefix = (dots == 1) ? (mc_version + ".0.") : (mc_version + ".");
         }
         if (data.contains("versions") && data["versions"].is_array()) {
             const auto& arr = data["versions"];
