@@ -1,0 +1,42 @@
+[package]
+name = "tarn"
+version = "1.0.0"
+description = "Tarn — Portable, lightweight, customizable Minecraft launcher"
+authors = ["Tarn"]
+edition = "2021"
+
+[lib]
+name = "tarn_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures-util = "0.3"
+zip = "2"
+sha1 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+arboard = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+notify = "6"
+rand = "0.8"
+rfd = "0.15"
+base64 = "0.22"
+urlencoding = "2"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

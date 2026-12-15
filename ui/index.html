@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="graphite" data-style="native" data-anim="normal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tarn</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+  <style id="custom-fonts-style"></style>
+</head>
+<body>
+  <div id="custom-bg-layer" class="bg-image-layer"></div>
+  <div id="dot-grid-layer" class="dot-grid-layer hidden"></div>
+  <canvas id="fx-canvas" class="fx-canvas hidden"></canvas>
+
+  <div class="app-shell">
+    <!-- Titlebar -->
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="titlebar-left" data-tauri-drag-region>
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <polygon points="12,2.5 21,7.7 12,12.9 3,7.7" fill="var(--accent)" opacity="0.95"/>
+          <polygon points="3,7.7 12,12.9 12,21.5 3,16.3" fill="var(--accent)" opacity="0.65"/>
+          <polygon points="21,7.7 12,12.9 12,21.5 21,16.3" fill="var(--accent)" opacity="0.38"/>
+        </svg>
+        <span class="brand-name">Tarn</span>
+        <span class="portable-pill" id="portable-badge">Portable</span>
+      </div>
+
+      <div class="titlebar-right">
+        <button id="titlebar-account-btn" class="account-chip" title="Manage accounts">
+          <span class="account-dot" id="tb-acc-avatar"></span>
+          <span class="account-chip-name" id="tb-acc-name">Sign in</span>
+          <span class="account-chip-kind" id="tb-acc-type"></span>
+        </button>
+
+        <div class="window-controls">
+          <button class="win-btn" id="win-min" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <button class="win-btn" id="win-max" title="Maximize" aria-label="Maximize">
+            <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+          </button>
+          <button class="win-btn win-close" id="win-close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 12 12"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- Left Navigation Rail -->
+      <aside class="sidebar">
+        <nav class="nav-list" id="nav-list">
+          <div class="nav-indicator" id="nav-indicator"></div>
+          <button class="nav-item active" data-view="instances">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Instances</span>
+          </button>
+          <button class="nav-item" data-view="mods">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+            <span>Mod Library</span>
+          </button>
+          <button class="nav-item" data-view="discover">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span>Discover</span>
+          </button>
+          <button class="nav-item" data-view="servers">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><line x1="6" y1="6.5" x2="6.01" y2="6.5"/><line x1="6" y1="17.5" x2="6.01" y2="17.5"/></svg>
+            <span>Servers</span>
+            <span class="nav-badge hidden" id="server-running-badge">0</span>
+          </button>
+          <button class="nav-item" data-view="accounts">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span>Accounts</span>
+          </button>
+          <button class="nav-item" data-view="appearance">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18v-9h9"/></svg>
+            <span>Appearance</span>
+          </button>
+          <button class="nav-item" data-view="console">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>Console</span>
+            <span class="nav-badge hidden" id="running-badge">0</span>
+          </button>
+          <button class="nav-item" data-view="settings">
+            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-media-box hidden" id="sidebar-media-box">
+          <img id="sidebar-media-img" alt="Sidebar graphic" />
+        </div>
+      </aside>
+
+      <!-- Workspace Column -->
+      <div class="workspace-col">
+        <main class="main-stage" id="main-stage">
+
+          <!-- VIEW: INSTANCES (Modded Loaders Only — No Vanilla) -->
+          <section class="view active" id="view-instances">
+            <div class="view-bar">
+              <div class="search-field">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" width="15" height="15"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="instance-search" placeholder="Filter instances..." />
+              </div>
+
+              <div class="tab-strip" id="loader-filter-chips">
+                <button class="tab-pill active" data-loader="all">All</button>
+                <button class="tab-pill" data-loader="fabric">Fabric</button>
+                <button class="tab-pill" data-loader="neoforge">NeoForge</button>
+                <button class="tab-pill" data-loader="forge">Forge</button>
+                <button class="tab-pill" data-loader="quilt">Quilt</button>
+              </div>
+
+              <button class="btn btn-primary" id="new-instance-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>New Instance</span>
+              </button>
+            </div>
+
+            <div class="instances-grid" id="instances-grid"></div>
+          </section>
+
+          <!-- VIEW: SHARED MOD LIBRARY + LOCAL MOD IMPORTER -->
+          <section class="view" id="view-mods">
+            <div class="view-top-row">
+              <div>
+                <h2>Shared Mod Library</h2>
+                <p class="sub">Download or import mods once — toggle them on or off for any instance without duplicating files</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-secondary btn-sm" id="open-mod-lib-dir-btn">Open Library Folder</button>
+                <button class="btn btn-primary btn-sm" id="import-local-mods-btn">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" width="14" height="14"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span>Load Local .jar</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="view-bar">
+              <div class="search-field grow">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" width="15" height="15"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="shared-mod-search" placeholder="Search your shared mods..." />
+              </div>
+              <div class="target-select-wrap">
+                <span class="sub">Customize for</span>
+                <select id="library-instance-select"></select>
+              </div>
+            </div>
+
+            <div class="shared-mods-grid" id="shared-mods-grid"></div>
+          </section>
+
+          <!-- VIEW: DISCOVER (MODRINTH + AUTO-DEPENDENCIES + DIRECT APPLY) -->
+          <section class="view" id="view-discover">
+            <div class="view-top-row">
+              <div>
+                <h2>Discover on Modrinth</h2>
+                <p class="sub" id="modrinth-count-label">Auto-installs required dependencies (Fabric API, Cloth Config, YACL, etc.)</p>
+              </div>
+              <div class="discover-target-controls">
+                <label class="inline-toggle-chip" title="Apply downloaded mod & dependencies immediately into the selected instance">
+                  <input type="checkbox" id="discover-direct-apply" checked />
+                  <span>Apply directly to instance</span>
+                </label>
+                <select id="discover-instance-select"></select>
+              </div>
+            </div>
+
+            <div class="view-bar">
+              <div class="search-field grow">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" width="15" height="15"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="modrinth-query" placeholder="Search Sodium, Iris, Cloth Config, Create..." />
+                <button class="btn btn-secondary btn-xs" id="modrinth-search-btn">Search</button>
+              </div>
+
+              <select id="modrinth-sort" class="compact-select" title="Sort order">
+                <option value="relevance">Relevance</option>
+                <option value="downloads">Downloads</option>
+                <option value="newest">Newest</option>
+                <option value="updated">Updated</option>
+              </select>
+
+              <div class="tab-strip" id="modrinth-type-chips">
+                <button class="tab-pill active" data-type="mod">Mods</button>
+                <button class="tab-pill" data-type="modpack">Modpacks</button>
+                <button class="tab-pill" data-type="resourcepack">Packs</button>
+                <button class="tab-pill" data-type="shader">Shaders</button>
+              </div>
+            </div>
+
+            <div class="modrinth-grid" id="modrinth-results"></div>
+
+            <div class="discover-footer" id="discover-footer">
+              <div id="discover-sentinel" class="scroll-sentinel"></div>
+              <button class="btn btn-secondary hidden" id="modrinth-load-more-btn">Load more</button>
+              <span class="sub hidden" id="modrinth-loading-more">Loading more...</span>
+            </div>
+          </section>
+
+          <!-- VIEW: SERVERS & PLAYIT.GG PUBLIC TUNNEL -->
+          <section class="view" id="view-servers">
+            <div class="view-top-row">
+              <div>
+                <h2>Server Hosting</h2>
+                <p class="sub">Host Paper, Fabric, or Purpur servers portably and publish them globally with playit.gg (no port forwarding)</p>
+              </div>
+              <button class="btn btn-primary" id="new-server-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>New Server</span>
+              </button>
+            </div>
+
+            <!-- Public Tunnel Bar (playit.gg) -->
+            <div class="panel playit-panel">
+              <div class="playit-top">
+                <div>
+                  <div class="playit-title-row">
+                    <h3>Public Tunnel · playit.gg</h3>
+                    <span class="tag" id="playit-status-tag">Offline</span>
+                  </div>
+                  <p class="sub" id="playit-desc">Lets friends join over the internet without router port forwarding. Agent &amp; secret are stored portably in tarn_data/tools.</p>
+                </div>
+                <div class="btn-row">
+                  <button class="btn btn-secondary btn-sm hidden" id="playit-open-claim-btn">Open Claim Link</button>
+                  <button class="btn btn-secondary btn-sm hidden" id="playit-copy-claim-btn">Copy Claim URL</button>
+                  <button class="btn btn-secondary btn-sm hidden" id="playit-copy-addr-btn">Copy Public IP</button>
+                  <button class="btn btn-primary btn-sm" id="playit-toggle-btn">Start Tunnel</button>
+                </div>
+              </div>
+
+              <div class="playit-callout hidden" id="playit-claim-box">
+                <span class="sub">First-time setup: open this link in your browser to link playit.gg and add a Minecraft Java tunnel (port 25565):</span>
+                <code class="mono-callout" id="playit-claim-text"></code>
+              </div>
+
+              <div class="playit-callout success-callout hidden" id="playit-addr-box">
+                <span class="sub">Public join address for friends:</span>
+                <code class="mono-callout" id="playit-addr-text"></code>
+              </div>
+
+              <details class="playit-logs-details">
+                <summary class="sub">Tunnel output log</summary>
+                <div class="mini-console" id="playit-log-box">
+                  <div class="sub">Start the tunnel to view playit.gg status output.</div>
+                </div>
+              </details>
+            </div>
+
+            <!-- Servers Grid + Live Server Console & Fabric Server Mods -->
+            <div class="servers-layout">
+              <div class="servers-list" id="servers-grid"></div>
+
+              <div class="server-right-col">
+                <div class="panel server-console-panel">
+                  <div class="panel-head">
+                    <h3 id="srv-console-title">Server Console</h3>
+                    <div class="btn-row">
+                      <button class="btn btn-ghost btn-xs" id="srv-console-clear-btn">Clear</button>
+                    </div>
+                  </div>
+                  <div class="server-ip-strip hidden" id="srv-ip-strip"></div>
+                  <div class="server-console-box" id="srv-console-output">
+                    <div class="console-empty">Select and start a server to view logs and run commands (op, gamemode, stop...).</div>
+                  </div>
+                  <div class="input-with-btn">
+                    <input type="text" id="srv-cmd-input" placeholder="Send server command (e.g. op Steve, say hello, stop)..." />
+                    <button class="btn btn-secondary btn-sm" id="srv-cmd-send-btn">Send</button>
+                  </div>
+                </div>
+
+                <!-- Fabric Server Mods Section (shown when a Fabric server is selected) -->
+                <div class="panel hidden" id="fabric-server-mods-panel">
+                  <div class="panel-head">
+                    <div>
+                      <h3>Fabric Server Mods</h3>
+                      <p class="sub">Share mods from your library, load local .jar files, or sync from a client instance</p>
+                    </div>
+                    <button class="btn btn-primary btn-xs" id="srv-import-local-btn">+ Load Local .jar</button>
+                  </div>
+
+                  <div class="view-bar">
+                    <div class="tab-strip" id="srv-mods-tabs">
+                      <button class="tab-pill active" data-srvtab="installed">Installed</button>
+                      <button class="tab-pill" data-srvtab="library">Add from Library</button>
+                    </div>
+                    <div class="sync-row">
+                      <select id="srv-sync-instance-select" class="compact-select"></select>
+                      <button class="btn btn-secondary btn-xs" id="srv-sync-btn">Sync Mods</button>
+                    </div>
+                  </div>
+
+                  <div id="srv-mods-installed-pane">
+                    <div class="item-list" id="srv-mods-list"></div>
+                  </div>
+                  <div id="srv-mods-library-pane" class="hidden">
+                    <div class="item-list" id="srv-mods-library-list"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: ACCOUNTS -->
+          <section class="view" id="view-accounts">
+            <div class="view-top-row">
+              <div>
+                <h2>Accounts</h2>
+                <p class="sub">Offline, Ely.by, custom Authlib-Injector, or Microsoft MSA</p>
+              </div>
+              <button class="btn btn-primary" id="open-add-account-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>Add Account</span>
+              </button>
+            </div>
+            <div class="accounts-grid" id="accounts-grid"></div>
+          </section>
+
+          <!-- VIEW: APPEARANCE (5 UI STYLES + 6 THEMES + CUSTOM FONTS) -->
+          <section class="view" id="view-appearance">
+            <div class="view-top-row">
+              <div>
+                <h2>Appearance</h2>
+                <p class="sub">Switch UI styles, color themes, custom fonts, motion, and media live</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="reset-theme-btn">Reset</button>
+            </div>
+
+            <!-- UI Style Switcher (Full-Width) -->
+            <div class="panel">
+              <h3>UI Style</h3>
+              <div class="style-cards" id="ui-style-cards">
+                <button class="style-card active" data-style-opt="native">
+                  <strong>Native</strong>
+                  <span class="sub">Crisp dark desktop surfaces, balanced spacing, subtle borders</span>
+                </button>
+                <button class="style-card" data-style-opt="glass">
+                  <strong>Glass (Classic)</strong>
+                  <span class="sub">Frosted translucent panels, aurora glow, cursor card sheen</span>
+                </button>
+                <button class="style-card" data-style-opt="minimal">
+                  <strong>Minimal</strong>
+                  <span class="sub">Ultra-flat borderless high-contrast layout with zero blur</span>
+                </button>
+                <button class="style-card" data-style-opt="retro">
+                  <strong>Retro</strong>
+                  <span class="sub">Sharp hard edges, offset borders, monospace utility labels</span>
+                </button>
+                <button class="style-card" data-style-opt="cozy">
+                  <strong>Cozy</strong>
+                  <span class="sub">Soft rounded cards, warm depth shadows, bouncy motion</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="panel-grid">
+              <div class="panel">
+                <h3>Color Theme</h3>
+                <div class="theme-presets" id="theme-presets">
+                  <button class="theme-swatch" data-preset="graphite">
+                    <span class="swatch-bar"><i style="background:#0d0f12"></i><i style="background:#171a20"></i><i style="background:#3fb950"></i></span>
+                    <span>Graphite</span>
+                  </button>
+                  <button class="theme-swatch" data-preset="oled">
+                    <span class="swatch-bar"><i style="background:#000000"></i><i style="background:#0e0f12"></i><i style="background:#e5a93c"></i></span>
+                    <span>OLED Pitch</span>
+                  </button>
+                  <button class="theme-swatch" data-preset="catppuccin">
+                    <span class="swatch-bar"><i style="background:#11111b"></i><i style="background:#1e1e2e"></i><i style="background:#cba6f7"></i></span>
+                    <span>Catppuccin</span>
+                  </button>
+                  <button class="theme-swatch" data-preset="rosepine">
+                    <span class="swatch-bar"><i style="background:#191724"></i><i style="background:#26233a"></i><i style="background:#ebbcba"></i></span>
+                    <span>Rosé Pine</span>
+                  </button>
+                  <button class="theme-swatch" data-preset="nord">
+                    <span class="swatch-bar"><i style="background:#242933"></i><i style="background:#2e3440"></i><i style="background:#88c0d0"></i></span>
+                    <span>Nord</span>
+                  </button>
+                  <button class="theme-swatch" data-preset="paper">
+                    <span class="swatch-bar"><i style="background:#f5f5f4"></i><i style="background:#ffffff"></i><i style="background:#16a34a"></i></span>
+                    <span>Paper Light</span>
+                  </button>
+                </div>
+
+                <div class="field-row">
+                  <label>Accent</label>
+                  <div class="accent-row">
+                    <div class="accent-dots" id="accent-dots">
+                      <button class="accent-dot" data-color="#3fb950" style="--dot:#3fb950"></button>
+                      <button class="accent-dot" data-color="#818cf8" style="--dot:#818cf8"></button>
+                      <button class="accent-dot" data-color="#e5a93c" style="--dot:#e5a93c"></button>
+                      <button class="accent-dot" data-color="#58a6ff" style="--dot:#58a6ff"></button>
+                      <button class="accent-dot" data-color="#cba6f7" style="--dot:#cba6f7"></button>
+                      <button class="accent-dot" data-color="#ebbcba" style="--dot:#ebbcba"></button>
+                      <button class="accent-dot" data-color="#f85149" style="--dot:#f85149"></button>
+                    </div>
+                    <input type="color" id="accent-color-input" value="#3fb950" title="Custom accent color" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <h3>Typography</h3>
+                  <button class="btn btn-secondary btn-xs" id="import-font-btn">Import .ttf / .otf</button>
+                </div>
+
+                <div class="field-row">
+                  <label for="font-select">Font Family</label>
+                  <select id="font-select"></select>
+                </div>
+
+                <div class="font-sample">
+                  <div class="font-sample-main">Minecraft 26.4 · Fabric Loader</div>
+                  <div class="font-sample-sub">Aa Bb Cc 0123456789 — sharp at every size.</div>
+                </div>
+
+                <div id="imported-fonts-list" class="font-tags"></div>
+
+                <div class="field-row">
+                  <label>Scale <span class="mono-val" id="font-scale-val">100%</span></label>
+                  <input type="range" id="font-scale-range" min="0.88" max="1.22" step="0.02" value="1.0" />
+                </div>
+              </div>
+
+              <div class="panel">
+                <h3>Motion &amp; Surfaces</h3>
+
+                <div class="field-row">
+                  <label>Transitions</label>
+                  <div class="segmented" id="anim-speed-seg">
+                    <button data-val="snappy">Snappy</button>
+                    <button data-val="normal" class="active">Normal</button>
+                    <button data-val="smooth">Smooth</button>
+                    <button data-val="reduced">Off</button>
+                  </div>
+                </div>
+
+                <div class="field-row">
+                  <label>Background Effect</label>
+                  <div class="segmented" id="ambience-seg">
+                    <button data-val="none" class="active">Clean</button>
+                    <button data-val="dots">Dot Grid</button>
+                    <button data-val="snow">Snow</button>
+                    <button data-val="aurora">Aurora</button>
+                  </div>
+                </div>
+
+                <div class="field-row">
+                  <label>Corner Radius <span class="mono-val" id="radius-val">10px</span></label>
+                  <input type="range" id="card-radius-range" min="2" max="22" step="1" value="10" />
+                </div>
+
+                <div class="field-row">
+                  <label>Surface Blur <span class="mono-val" id="blur-val">14px</span></label>
+                  <input type="range" id="surface-blur-range" min="0" max="28" step="1" value="14" />
+                </div>
+              </div>
+
+              <div class="panel">
+                <h3>Custom Media</h3>
+                <div class="field-row">
+                  <label>Window Wallpaper (PNG / JPG / WebP / GIF)</label>
+                  <div class="btn-row">
+                    <button class="btn btn-secondary btn-sm" id="import-bg-btn">Choose Wallpaper</button>
+                    <button class="btn btn-ghost btn-sm" id="clear-bg-btn">Clear</button>
+                  </div>
+                </div>
+                <div class="two-col">
+                  <div class="field-row">
+                    <label>Opacity <span class="mono-val" id="bg-opacity-val">22%</span></label>
+                    <input type="range" id="bg-opacity-range" min="0.05" max="0.80" step="0.02" value="0.22" />
+                  </div>
+                  <div class="field-row">
+                    <label>Blur <span class="mono-val" id="bg-blur-val">6px</span></label>
+                    <input type="range" id="bg-blur-range" min="0" max="24" step="1" value="6" />
+                  </div>
+                </div>
+                <div class="divider"></div>
+                <div class="field-row">
+                  <label>Sidebar Graphic / Animated GIF</label>
+                  <div class="btn-row">
+                    <button class="btn btn-secondary btn-sm" id="import-sidebar-btn">Choose Image / GIF</button>
+                    <button class="btn btn-ghost btn-sm" id="clear-sidebar-btn">Remove</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: CONSOLE -->
+          <section class="view" id="view-console">
+            <div class="view-top-row">
+              <div>
+                <h2>Game Console</h2>
+                <p class="sub">Live stdout &amp; stderr from running Minecraft instances</p>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-secondary btn-sm" id="console-copy-btn">Copy</button>
+                <button class="btn btn-ghost btn-sm" id="console-clear-btn">Clear</button>
+              </div>
+            </div>
+            <div class="console-box" id="console-output">
+              <div class="console-empty">No logs yet. Launch an instance to stream game output.</div>
+            </div>
+          </section>
+
+          <!-- VIEW: SETTINGS -->
+          <section class="view" id="view-settings">
+            <div class="view-top-row">
+              <div>
+                <h2>Settings</h2>
+                <p class="sub" id="data-dir-display">Portable data directory</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="open-data-dir-btn">Open Portable Folder</button>
+            </div>
+
+            <div class="panel-grid">
+              <div class="panel">
+                <div class="panel-head">
+                  <h3>Java Runtimes</h3>
+                  <button class="btn btn-secondary btn-xs" id="rescan-java-btn">Rescan</button>
+                </div>
+                <label class="toggle-row">
+                  <div>
+                    <strong>Auto-download portable Java</strong>
+                    <small class="sub">Fetches exact Temurin JRE (Java 8 / 17 / 21 / 25) into tarn_data/runtimes</small>
+                  </div>
+                  <input type="checkbox" id="toggle-auto-java" checked />
+                </label>
+                <div id="java-list" class="item-list"></div>
+                <div class="field-row">
+                  <label for="default-java-input">Override Java Executable (optional)</label>
+                  <div class="input-with-btn">
+                    <input type="text" id="default-java-input" placeholder="Leave empty for automatic selection" />
+                    <button class="btn btn-secondary btn-sm" id="browse-java-btn">Browse</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <h3>Memory &amp; JVM</h3>
+                <div class="field-row">
+                  <label>Default Max RAM <span class="mono-val" id="default-ram-val">4096 MB</span></label>
+                  <input type="range" id="default-ram-range" min="1024" max="16384" step="512" value="4096" />
+                </div>
+                <div class="field-row">
+                  <label for="default-jvm-args">JVM Arguments</label>
+                  <textarea id="default-jvm-args" rows="3"></textarea>
+                </div>
+              </div>
+
+              <div class="panel">
+                <h3>Behavior</h3>
+                <label class="toggle-row">
+                  <div>
+                    <strong>Auto-copy screenshots to clipboard</strong>
+                    <small class="sub">Copies new F2 screenshots straight to your clipboard</small>
+                  </div>
+                  <input type="checkbox" id="toggle-screenshots" checked />
+                </label>
+
+                <label class="toggle-row">
+                  <div>
+                    <strong>Hide Authlib server label</strong>
+                    <small class="sub">Adds -Dauthlibinjector.noShowServerName for Ely.by / custom auth</small>
+                  </div>
+                  <input type="checkbox" id="toggle-hide-authlib" checked />
+                </label>
+
+                <label class="toggle-row">
+                  <div>
+                    <strong>Minimize on launch</strong>
+                    <small class="sub">Minimizes Tarn after Minecraft starts</small>
+                  </div>
+                  <input type="checkbox" id="toggle-close-launch" />
+                </label>
+              </div>
+
+              <div class="panel">
+                <h3>Microsoft (MSA)</h3>
+                <p class="sub">Optional Azure App Client ID for Microsoft Device Code authentication.</p>
+                <div class="field-row">
+                  <input type="text" id="msa-client-id-input" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <!-- Persistent Bottom Play Dock -->
+        <footer class="play-dock" id="play-dock">
+          <div class="dock-progress hidden" id="dock-progress">
+            <div class="dock-progress-fill" id="launch-progress-fill" style="width: 0%"></div>
+          </div>
+
+          <div class="dock-left">
+            <div class="dock-emblem" id="dock-emblem"></div>
+            <div class="dock-info">
+              <div class="dock-title" id="dock-title">No instance selected</div>
+              <div class="dock-sub" id="dock-sub">Create a modded instance to get started</div>
+            </div>
+          </div>
+
+          <div class="dock-right">
+            <button class="icon-btn hidden" id="dock-folder-btn" title="Open .minecraft folder">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="16" height="16"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
+            </button>
+            <button class="icon-btn hidden" id="dock-settings-btn" title="Instance settings & mods">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="16" height="16"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            </button>
+            <button class="btn btn-primary dock-play-btn" id="dock-play-btn">
+              <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" id="dock-play-icon"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <span id="dock-play-label">New Instance</span>
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE INSTANCE (Modded Only — No Vanilla) -->
+  <div class="modal-backdrop hidden" id="modal-create-instance">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>New Instance</h3>
+        <button class="icon-close" data-close-modal="modal-create-instance">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="two-col">
+          <div class="field-row">
+            <label>Minecraft Version</label>
+            <select id="ci-mc-version"></select>
+          </div>
+          <div class="field-row">
+            <label class="inline-check"><input type="checkbox" id="ci-snapshots" /> Snapshots</label>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label>Instance Name <span class="sub">(defaults to version)</span></label>
+          <input type="text" id="ci-name" placeholder="1.21.4" />
+        </div>
+
+        <div class="field-row">
+          <label>Mod Loader</label>
+          <div class="segmented" id="ci-loader-seg">
+            <button data-val="fabric" class="active">Fabric</button>
+            <button data-val="neoforge">NeoForge</button>
+            <button data-val="forge">Forge</button>
+            <button data-val="quilt">Quilt</button>
+          </div>
+        </div>
+
+        <div class="field-row" id="ci-loader-ver-row">
+          <label>Loader Version</label>
+          <select id="ci-loader-version"></select>
+        </div>
+
+        <div class="two-col">
+          <div class="field-row">
+            <label>Icon</label>
+            <div class="icon-picker" id="ci-icon-picker"></div>
+          </div>
+          <div class="field-row">
+            <label>Group (optional)</label>
+            <input type="text" id="ci-group" placeholder="Optional tag" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-create-instance">Cancel</button>
+        <button class="btn btn-primary" id="ci-submit-btn">Create</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE SERVER -->
+  <div class="modal-backdrop hidden" id="modal-create-server">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>New Minecraft Server</h3>
+        <button class="icon-close" data-close-modal="modal-create-server">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="field-row">
+          <label>Server Software</label>
+          <div class="segmented" id="cs-software-seg">
+            <button data-val="paper" class="active">Paper (Plugins)</button>
+            <button data-val="fabric">Fabric (Mods)</button>
+            <button data-val="purpur">Purpur (Fast)</button>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="field-row">
+            <label>Minecraft Version</label>
+            <select id="cs-mc-version"></select>
+          </div>
+          <div class="field-row">
+            <label>Server Name</label>
+            <input type="text" id="cs-name" placeholder="Paper 1.21.4" />
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label>Server RAM <span class="mono-val" id="cs-ram-val">2048 MB</span></label>
+          <input type="range" id="cs-ram-range" min="1024" max="12288" step="512" value="2048" />
+        </div>
+
+        <div class="two-col">
+          <div class="field-row">
+            <label>Port</label>
+            <input type="text" id="cs-port" value="25565" />
+          </div>
+          <div class="field-row">
+            <label>Max Players</label>
+            <input type="text" id="cs-max-players" value="20" />
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label>MOTD</label>
+          <input type="text" id="cs-motd" value="Minecraft Server hosted with Tarn" />
+        </div>
+
+        <label class="toggle-row">
+          <div>
+            <strong>Allow Offline / Ely.by players</strong>
+            <small class="sub">Sets online-mode=false so cracked &amp; Ely.by accounts can join</small>
+          </div>
+          <input type="checkbox" id="cs-offline-mode" checked />
+        </label>
+
+        <label class="toggle-row">
+          <div>
+            <strong>Accept Minecraft EULA</strong>
+            <small class="sub">Required by Mojang to boot a dedicated server</small>
+          </div>
+          <input type="checkbox" id="cs-eula" checked />
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-create-server">Cancel</button>
+        <button class="btn btn-primary" id="cs-submit-btn">Create Server</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INSTANCE DETAILS & MODS -->
+  <div class="modal-backdrop hidden" id="modal-instance-detail">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="id-title">Instance</h3>
+        <button class="icon-close" data-close-modal="modal-instance-detail">&times;</button>
+      </div>
+      <div class="modal-tabs" id="id-tabs">
+        <button class="active" data-tab="general">General</button>
+        <button data-tab="mods">Instance Mods</button>
+        <button data-tab="shared">Add from Library</button>
+      </div>
+      <div class="modal-body">
+        <div id="id-tab-general">
+          <div class="two-col">
+            <div class="field-row">
+              <label>Name</label>
+              <input type="text" id="id-name" />
+            </div>
+            <div class="field-row">
+              <label>Group</label>
+              <input type="text" id="id-group" />
+            </div>
+          </div>
+          <div class="field-row">
+            <label>RAM Override <span class="mono-val" id="id-ram-val">Default</span></label>
+            <input type="range" id="id-ram-range" min="0" max="16384" step="512" value="0" />
+          </div>
+          <div class="field-row">
+            <label>Custom JVM Arguments</label>
+            <input type="text" id="id-jvm-args" placeholder="Leave blank for global default" />
+          </div>
+          <div class="field-row">
+            <label>Notes</label>
+            <textarea id="id-notes" rows="2"></textarea>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-secondary btn-sm" id="id-open-dir-btn">Open .minecraft</button>
+            <button class="btn btn-secondary btn-sm" id="id-open-mods-btn">Open mods/</button>
+            <button class="btn btn-secondary btn-sm" id="id-open-shots-btn">Open screenshots/</button>
+            <button class="btn btn-danger btn-sm" id="id-delete-btn">Delete</button>
+          </div>
+        </div>
+
+        <div id="id-tab-mods" class="hidden">
+          <div class="btn-row" style="margin-bottom: 10px;">
+            <button class="btn btn-primary btn-xs" id="id-import-local-btn">+ Load Local .jar</button>
+          </div>
+          <div class="item-list" id="id-mods-list"></div>
+        </div>
+
+        <div id="id-tab-shared" class="hidden">
+          <p class="sub" style="margin-bottom: 8px;">Toggle any mod from your shared library directly onto this instance:</p>
+          <div class="item-list" id="id-shared-picker-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="modal-instance-detail">Close</button>
+        <button class="btn btn-primary" id="id-save-btn">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD ACCOUNT -->
+  <div class="modal-backdrop hidden" id="modal-add-account">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Add Account</h3>
+        <button class="icon-close" data-close-modal="modal-add-account">&times;</button>
+      </div>
+      <div class="modal-tabs" id="acc-tabs">
+        <button class="active" data-tab="offline">Offline</button>
+        <button data-tab="elyby">Ely.by</button>
+        <button data-tab="authlib">Authlib</button>
+        <button data-tab="msa">Microsoft</button>
+      </div>
+      <div class="modal-body">
+        <div id="acc-tab-offline">
+          <div class="field-row">
+            <label>Username</label>
+            <div class="input-with-btn">
+              <input type="text" id="acc-offline-name" placeholder="Username" maxlength="32" />
+              <button class="btn btn-secondary btn-sm" id="acc-random-name-btn">Random</button>
+            </div>
+          </div>
+          <button class="btn btn-primary full-w" id="acc-offline-submit">Add Offline Account</button>
+        </div>
+
+        <div id="acc-tab-elyby" class="hidden">
+          <div class="field-row">
+            <label>Email or Username</label>
+            <input type="text" id="acc-ely-login" />
+          </div>
+          <div class="field-row">
+            <label>Password</label>
+            <input type="password" id="acc-ely-pass" />
+          </div>
+          <button class="btn btn-primary full-w" id="acc-ely-submit">Sign In with Ely.by</button>
+        </div>
+
+        <div id="acc-tab-authlib" class="hidden">
+          <div class="field-row">
+            <label>Authlib-Injector Server URL</label>
+            <input type="url" id="acc-authlib-url" placeholder="https://example.com/api/yggdrasil" />
+          </div>
+          <div class="field-row">
+            <label>Email or Username</label>
+            <input type="text" id="acc-authlib-login" />
+          </div>
+          <div class="field-row">
+            <label>Password</label>
+            <input type="password" id="acc-authlib-pass" />
+          </div>
+          <button class="btn btn-primary full-w" id="acc-authlib-submit">Sign In</button>
+        </div>
+
+        <div id="acc-tab-msa" class="hidden">
+          <div class="field-row">
+            <label>Azure Client ID</label>
+            <input type="text" id="acc-msa-cid" placeholder="Azure App Client ID" />
+          </div>
+          <button class="btn btn-primary full-w" id="acc-msa-start-btn">Start Device Code Sign-In</button>
+          <div id="acc-msa-code-box" class="msa-code-box hidden">
+            <p class="sub">Open <strong id="acc-msa-uri">https://microsoft.com/link</strong> and enter:</p>
+            <div class="msa-code" id="acc-msa-code">----</div>
+            <p class="sub" id="acc-msa-status">Waiting for confirmation...</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toast-stack"></div>
+  <script src="app.js"></script>
+</body>
+</html>
